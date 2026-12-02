@@ -201,9 +201,9 @@ variable "canary_runtime" {
 }
 
 variable "canary_rate_minutes" {
-  description = "How often the external health canary runs. 15 min costs about $3.40/month."
+  description = "How often the external health canary runs. Hourly (issue #337) costs well under $1/month; 15 min cost about $3.40/month."
   type        = number
-  default     = 15
+  default     = 60
 }
 
 variable "cloudfront_distribution_id" {
@@ -219,7 +219,7 @@ variable "enable_cloudfront_alarms" {
 }
 
 variable "enable_malware_protection" {
-  description = "Keep the GuardDuty Malware Protection plan for downloaded documents under raw/company_ir/ and raw/fund_filings/ (SI-3). List price is $0.09 per GB scanned plus $0.215 per 1,000 objects evaluated, after 1 GB and 1,000 objects free per month per Region. Setting this false deletes the plan, which is a destroy; leave it true."
+  description = "Keep the GuardDuty Malware Protection plan for downloaded documents under raw/company_ir/ and raw/fund_filings/ (SI-3). List price is $0.09 per GB scanned plus $0.215 per 1,000 objects evaluated, after 1 GB and 1,000 objects free per month per Region. Since issue #337 (2026-12-01) the plan itself is removed; this flag now only keeps the plan's IAM role and policy. Setting it false destroys that role, which is a destroy; leave it true."
   type        = bool
   default     = true
 }

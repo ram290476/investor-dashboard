@@ -508,7 +508,7 @@ resource "aws_config_configuration_recorder" "this" {
   }
 
   recording_mode {
-    recording_frequency = "CONTINUOUS"
+    recording_frequency = "DAILY" # Issue #337 cost cut (2026-12-01)
   }
 
   depends_on = [aws_iam_service_linked_role.config]

@@ -54,10 +54,19 @@ resource "aws_guardduty_detector_feature" "s3" {
   status      = "DISABLED"
 }
 
+# Issue #337 cost cut (2026-12-01): keep only the detector. Every paid protection
+# plan is pinned DISABLED in place (an in-place update, never a destroy).
 resource "aws_guardduty_detector_feature" "lambda" {
   detector_id = aws_guardduty_detector.this.id
   name        = "LAMBDA_NETWORK_LOGS"
-  status      = "ENABLED"
+  status      = "DISABLED"
+}
+
+resource "aws_guardduty_detector_feature" "disabled" {
+  for_each    = toset(["EBS_MALWARE_PROTECTION", "RDS_LOGIN_EVENTS", "EKS_AUDIT_LOGS"])
+  detector_id = aws_guardduty_detector.this.id
+  name        = each.value
+  status      = "DISABLED"
 }
 
 # Malware scanning of downloaded documents only (company IR files and fund filings).
@@ -141,24 +150,15 @@ resource "aws_iam_role_policy" "malware" {
   policy = data.aws_iam_policy_document.malware.json
 }
 
-resource "aws_guardduty_malware_protection_plan" "raw" {
-  count = var.enable_malware_protection ? 1 : 0
-  role  = aws_iam_role.malware[0].arn
+# Issue #337 cost cut (2026-12-01): the Malware Protection plan for S3 was deleted with
+# the AWS CLI. Forget it without planning a destroy. The IAM role and policy above are
+# left as they are (no IAM changes in this cut); drop them in a follow-up if wanted.
+removed {
+  from = aws_guardduty_malware_protection_plan.raw
 
-  protected_resource {
-    s3_bucket {
-      bucket_name     = var.lake_bucket_name
-      object_prefixes = local.malware_document_prefixes
-    }
+  lifecycle {
+    destroy = false
   }
-
-  actions {
-    tagging {
-      status = "ENABLED" # Tags each object NO_THREATS_FOUND / THREATS_FOUND; parsers skip anything not clean.
-    }
-  }
-
-  depends_on = [aws_iam_role_policy.malware]
 }
 
 # ---------------------------------------------------------------------------
@@ -182,18 +182,25 @@ resource "aws_securityhub_account" "this" {
   }
 }
 
-resource "aws_securityhub_standards_subscription" "nist_800_53" {
-  standards_arn = "arn:${local.partition}:securityhub:${local.region}::standards/nist-800-53/v/5.0.0"
-  depends_on    = [aws_securityhub_account.this]
+# Issue #337 cost cut (2026-12-01): the NIST SP 800-53 Rev 5 standard was disabled with
+# the AWS CLI (it was the largest line on the bill). Security Hub itself stays on to
+# aggregate GuardDuty and Inspector findings. Forget the subscription without a destroy.
+removed {
+  from = aws_securityhub_standards_subscription.nist_800_53
+
+  lifecycle {
+    destroy = false
+  }
 }
 
 # ---------------------------------------------------------------------------
 # Inspector: continuous vulnerability scanning of the container image and any
 # zip-packaged Lambda functions (RA-5, SI-2).
 # ---------------------------------------------------------------------------
+# Issue #337 cost cut (2026-12-01): ECR only. Lambda standard scanning was disabled.
 resource "aws_inspector2_enabler" "this" {
   account_ids    = [local.account_id]
-  resource_types = ["ECR", "LAMBDA"]
+  resource_types = ["ECR"]
 }
 
 resource "aws_ecr_registry_scanning_configuration" "this" {

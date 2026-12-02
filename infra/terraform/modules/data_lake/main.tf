@@ -99,10 +99,8 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "lake" {
   bucket = aws_s3_bucket.lake.id
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = var.data_key_arn
+      sse_algorithm = "AES256" # Issue #337: SSE-S3; objects written before 2026-12-01 stay SSE-KMS
     }
-    bucket_key_enabled = true
   }
 }
 
@@ -226,10 +224,8 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "replica" {
   bucket   = aws_s3_bucket.replica.id
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = var.replica_key_arn
+      sse_algorithm = "AES256" # Issue #337: replica key removed
     }
-    bucket_key_enabled = true
   }
 }
 
@@ -349,39 +345,15 @@ resource "aws_iam_role_policy" "replication" {
   policy = data.aws_iam_policy_document.replication.json
 }
 
-resource "aws_s3_bucket_replication_configuration" "lake" {
-  role   = aws_iam_role.replication.arn
-  bucket = aws_s3_bucket.lake.id
+# Issue #337 cost cut (2026-12-01): replication to the DR bucket was turned off with the
+# AWS CLI when the replica key was dropped. The DR bucket and the copies already in it
+# are kept. Forget the replication configuration without a destroy.
+removed {
+  from = aws_s3_bucket_replication_configuration.lake
 
-  rule {
-    id     = "replicate-everything"
-    status = "Enabled"
-
-    filter {}
-
-    delete_marker_replication {
-      status = "Enabled"
-    }
-
-    source_selection_criteria {
-      sse_kms_encrypted_objects {
-        status = "Enabled"
-      }
-    }
-
-    destination {
-      bucket        = aws_s3_bucket.replica.arn
-      storage_class = "STANDARD"
-      encryption_configuration {
-        replica_kms_key_id = var.replica_key_arn
-      }
-    }
+  lifecycle {
+    destroy = false
   }
-
-  depends_on = [
-    aws_s3_bucket_versioning.lake,
-    aws_s3_bucket_versioning.replica,
-  ]
 }
 
 # ---------------------------------------------------------------------------
