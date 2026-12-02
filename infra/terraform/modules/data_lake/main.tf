@@ -84,7 +84,9 @@ data "aws_iam_policy_document" "tls_only" {
 # ---------------------------------------------------------------------------
 resource "aws_s3_bucket" "lake" {
   #checkov:skip=CKV_AWS_18:Object-level writes are logged by CloudTrail S3 data events (AU-2/AU-12). Reads are not.
-  #checkov:skip=CKV2_AWS_62:Event notifications are set by GuardDuty Malware Protection for downloaded documents; nothing else consumes them
+  #checkov:skip=CKV2_AWS_62:Nothing consumes bucket notifications. The GuardDuty malware plan that set them was removed (accepted risk, issue 337).
+  #checkov:skip=CKV_AWS_144:Cross-region replication removed (accepted risk, Ram Vallamsetti, Dec 2026, issue 337). The us-west-2 bucket keeps copies already written.
+  #checkov:skip=CKV_AWS_145:SSE-S3 (AES256) replaces the customer-managed data key on new objects (accepted risk, Ram Vallamsetti, Dec 2026, issue 337). Reverses the 330 CMK keep-list. Objects written before 2026-12-01 stay SSE-KMS.
   bucket = "${var.name}-lake-${local.account_id}"
 }
 
@@ -202,11 +204,14 @@ resource "aws_s3_bucket_lifecycle_configuration" "lake" {
 }
 
 # ---------------------------------------------------------------------------
-# DR replica in the second region (CP-6 alternate storage, CP-9 backup)
+# Stale DR copy in the second region. Replication is removed (accepted risk, issue 337).
+# The bucket keeps copies already written. Default encryption is SSE-S3 (AES256).
 # ---------------------------------------------------------------------------
 resource "aws_s3_bucket" "replica" {
-  #checkov:skip=CKV_AWS_18:DR replica written only by S3 replication; access is logged in CloudTrail management events
-  #checkov:skip=CKV2_AWS_62:DR replica has no consumers
+  #checkov:skip=CKV_AWS_18:Stale DR copy; replication is off (accepted risk, issue 337). Access is logged in CloudTrail management events.
+  #checkov:skip=CKV2_AWS_62:DR bucket has no consumers
+  #checkov:skip=CKV_AWS_144:Former replica. Replication onto it, and from it, is off (accepted risk, Ram Vallamsetti, Dec 2026, issue 337).
+  #checkov:skip=CKV_AWS_145:SSE-S3 (AES256). The us-west-2 replica key was removed (accepted risk, Ram Vallamsetti, Dec 2026, issue 337).
   provider = aws.dr
   bucket   = "${var.name}-lake-dr-${local.account_id}"
 }
