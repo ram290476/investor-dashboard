@@ -17,10 +17,10 @@ Expected cost: **about $22-36 a month** in year 1 (see the cost table in the [ar
 
 | Module | What it creates | Main controls |
 | --- | --- | --- |
-| `kms` | Data key (multi-Region, with a DR replica) and a separate audit key, both rotated yearly | SC-12, SC-13, SC-28 |
-| `data_lake` | Versioned, KMS-encrypted lake bucket replicated to `us-west-2`; job dead-letter queue; ECR repo with immutable tags | CP-6, CP-9, CP-10, SC-8, SC-28, SI-11 |
+| `kms` | Data key (multi-Region primary; the us-west-2 replica key is removed, refs #337) and a separate audit key, both rotated yearly | SC-12, SC-13, SC-28 |
+| `data_lake` | Versioned lake bucket defaulting to SSE-S3 (`AES256`); cross-region replication removed (refs #337). The us-west-2 bucket remains, also `AES256`, holding copies already written. Job dead-letter queue; ECR repo with immutable tags | CP-9, CP-10, SC-8, SC-28, SI-11 |
 | `audit_logging` | Multi-Region CloudTrail (management + write-only lake data events + Lambda invokes, integrity validation; Insights off); Object-Locked audit bucket for CloudTrail (Standard 90 days, then Glacier); AWS Config continuous recording into a separate versioned config bucket (Config cannot write to Object Lock default-retention buckets); both kept 30 months with delete-deny policies | AU-2, AU-3, AU-6, AU-9, AU-11, AU-12, CM-2, CM-8 |
-| `security_services` | GuardDuty detector and Lambda protection (S3 data-event protection off; malware scanning limited to `raw/company_ir/` and `raw/fund_filings/`); Security Hub with the NIST 800-53 Rev 5 standard; Inspector for ECR and Lambda; Access Analyzer; account public-access block; EBS default encryption; IAM password policy | CA-7, RA-5, SI-2, SI-3, SI-4, AC-3, AC-6, CM-6, IA-5 |
+| `security_services` | GuardDuty detector with paid features disabled (S3 data events, Lambda network logs, EBS malware, RDS login events, EKS audit logs) and the S3 malware plan removed; Security Hub without the NIST 800-53 Rev 5 standard; Inspector for ECR only; Access Analyzer; account public-access block; EBS default encryption; IAM password policy | CA-7, RA-5, SI-2, SI-4, AC-3, AC-6, CM-6, IA-5 |
 | `alerting` | Encrypted ops and security SNS topics; a notifier Lambda that caps email and optional SMS independently per issue per Pacific clock hour, then republishes to the ops and security delivery topics (`invdash-ops-alerts`, `invdash-security-alerts`, where the inboxes subscribe) and (when set) the SMS topic. Alarms and rules publish to the intake topics `invdash-ops-alarms` and `invdash-security-alarms`; 9 EventBridge rules (GuardDuty, Security Hub, Inspector, audit tampering, S3 exposure, IAM changes, risky sign-in, AWS Health, API key changes) | IR-4, IR-5, IR-6, AU-5, SI-4(5), AC-2(4) |
 | `us_east_1` | What AWS only offers in us-east-1: the CloudFront 5xx alarm with its own KMS-encrypted topic, which invokes the primary-region notifier (ops email cap; no direct inbox subscription), and rules that forward IAM-change and root/global sign-in events to the primary region's bus, where `alerting` sends them to the security topic. Each event reaches one region's bus, so alerts are not doubled | SI-4, IR-6, AC-2(4), IA-2(1) |
 | `observability` | KMS-encrypted log groups (400-day retention); saved Logs Insights queries; alarms incl. SLO burn rates; ops and SLO dashboards; optional external Synthetics canary; monthly budget | AU-4, AU-6, SI-4, CP-2, SA-9 |
@@ -139,10 +139,23 @@ aws cognito-idp admin-create-user \
 ## Accepted risk: job Lambdas run outside a VPC
 
 Outside a VPC the functions can reach any internet host, which falls short of SC-7(5)
-(deny outbound by default) and AC-4. Compensating controls: least-privilege job roles, GuardDuty Lambda
-Protection (it monitors network activity of non-VPC functions too), Inspector scanning, a host allowlist
-in the HTTP client, and only public market data at stake. To close the gap, run the jobs in a VPC with
+(deny outbound by default) and AC-4. Compensating controls that are still on: least-privilege job roles,
+the GuardDuty detector's foundational sources (CloudTrail, DNS, and VPC flow logs), Inspector enhanced
+scanning of the container image in ECR, a host allowlist in the HTTP client, and only public market data
+at stake. GuardDuty Lambda network logs and Inspector Lambda scanning are off (accepted cost-reduction
+risk below), so they do not cover this gap. To close the gap, run the jobs in a VPC with
 a NAT gateway and a Route 53 DNS Firewall allowlist (~$33/month) or AWS Network Firewall (~$290/month).
+
+## Accepted risk: December 2026 cost cuts (refs #337)
+
+Approved by Ram Vallamsetti in December 2026 as a cost reduction (refs #337). These are off on purpose:
+
+- **Security Hub NIST SP 800-53 Rev 5** is off. Security Hub itself stays on and can still aggregate GuardDuty and Inspector findings.
+- **Inspector Lambda scanning** is off. Inspector scans ECR only.
+- **GuardDuty paid features and the malware plan** are off. Lambda network logs, EBS malware protection, RDS login events, and EKS audit logs are pinned disabled. S3 data-event protection stays disabled. The S3 malware protection plan is removed (`removed`, `destroy = false`). The plan's IAM role remains; `enable_malware_protection` now only keeps that role.
+- **Lake encryption and replication.** The data lake and the us-west-2 bucket default to SSE-S3 (`AES256`), and cross-region replication is removed. This reverses the [#330](https://github.com/ram290476/investor-dashboard/issues/330) keep-list item that kept customer-managed KMS encryption at rest (SC-28) on the lake. Objects written before 2026-12-01 stay SSE-KMS under the primary data key. The us-west-2 replica of that key is pending deletion (deletes 2026-12-08). The audit key and the us-east-1 alerts key stay.
+
+A us-west-1 outage is not a failover onto a live replica. Restore versioned objects in us-west-1 when the region returns. The us-west-2 bucket is a stale copy under `AES256`: nothing new is replicated. Copies written before the cut were encrypted with the replica key. Reading those needs that key restored before 2026-12-08 (`aws kms cancel-key-deletion` in us-west-2), or the primary multi-Region data key replicated back to us-west-2 afterward.
 
 ## Security checks
 
@@ -154,9 +167,11 @@ Accepted-risk comments in infrastructure code explain individual Checkov suppres
 
 | Lever | Saves | Trade-off |
 | --- | --- | --- |
-| `canary_rate_minutes = 60` | ~$2.50/month | Outages detected in up to 2 h instead of 30 min |
-| Narrow malware `object_prefixes` to `raw/company_ir/` and `raw/fund_filings/` | Drops scans of raw JSON market data. List price is $0.09/GB plus $0.215 per 1,000 objects after 1 GB and 1,000 objects free, not a flat monthly dollar | SI-3 covers downloaded IR documents and fund filings only. Setting `enable_malware_protection = false` deletes the plan (a destroy) |
-| Drop `LAMBDA` from Inspector resource types | ~$0.30 per zip function | Only the container image is scanned |
+| `canary_rate_minutes = 60` (the default since #337) | ~$2.50/month versus a 15-minute canary | Outages detected in up to 2 h instead of 30 min |
+| GuardDuty paid features and the S3 malware plan off (accepted, refs #337) | The add-ons. Malware Protection list price, if the plan were recreated, is $0.09/GB plus $0.215 per 1,000 objects after 1 GB and 1,000 objects free, not a flat monthly dollar | No scan of `raw/company_ir/` or `raw/fund_filings/`. `enable_malware_protection = false` drops the leftover IAM role (a destroy). The plan itself is already removed |
+| Inspector `resource_types = ["ECR"]` (accepted, refs #337) | ~$0.30 per zip function | Lambda functions are not scanned. Only the container image is scanned |
+| Security Hub NIST SP 800-53 Rev 5 off (accepted, refs #337) | The NIST standard's checks | No NIST control results. Security Hub stays on without that standard |
+| Lake SSE-S3 (`AES256`) and no cross-region replication (accepted, refs #337; reverses the #330 CMK keep-list for the lake) | KMS requests on new lake objects, and the replica key | New lake and DR-bucket objects use SSE-S3. Objects written before 2026-12-01 stay SSE-KMS. Nothing new is copied to us-west-2 |
 
 ## Scope
 

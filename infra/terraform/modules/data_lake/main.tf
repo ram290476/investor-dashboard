@@ -84,7 +84,9 @@ data "aws_iam_policy_document" "tls_only" {
 # ---------------------------------------------------------------------------
 resource "aws_s3_bucket" "lake" {
   #checkov:skip=CKV_AWS_18:Object-level writes are logged by CloudTrail S3 data events (AU-2/AU-12). Reads are not.
-  #checkov:skip=CKV2_AWS_62:Event notifications are set by GuardDuty Malware Protection for downloaded documents; nothing else consumes them
+  #checkov:skip=CKV2_AWS_62:Nothing consumes bucket notifications. The GuardDuty malware plan that set them was removed (accepted risk, issue 337).
+  #checkov:skip=CKV_AWS_144:Cross-region replication removed (accepted risk, Ram Vallamsetti, Dec 2026, issue 337). The us-west-2 bucket keeps copies already written.
+  #checkov:skip=CKV_AWS_145:SSE-S3 (AES256) replaces the customer-managed data key on new objects (accepted risk, Ram Vallamsetti, Dec 2026, issue 337). Reverses the 330 CMK keep-list. Objects written before 2026-12-01 stay SSE-KMS.
   bucket = "${var.name}-lake-${local.account_id}"
 }
 
@@ -99,10 +101,8 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "lake" {
   bucket = aws_s3_bucket.lake.id
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = var.data_key_arn
+      sse_algorithm = "AES256" # Issue #337: SSE-S3; objects written before 2026-12-01 stay SSE-KMS
     }
-    bucket_key_enabled = true
   }
 }
 
@@ -204,11 +204,14 @@ resource "aws_s3_bucket_lifecycle_configuration" "lake" {
 }
 
 # ---------------------------------------------------------------------------
-# DR replica in the second region (CP-6 alternate storage, CP-9 backup)
+# Stale DR copy in the second region. Replication is removed (accepted risk, issue 337).
+# The bucket keeps copies already written. Default encryption is SSE-S3 (AES256).
 # ---------------------------------------------------------------------------
 resource "aws_s3_bucket" "replica" {
-  #checkov:skip=CKV_AWS_18:DR replica written only by S3 replication; access is logged in CloudTrail management events
-  #checkov:skip=CKV2_AWS_62:DR replica has no consumers
+  #checkov:skip=CKV_AWS_18:Stale DR copy; replication is off (accepted risk, issue 337). Access is logged in CloudTrail management events.
+  #checkov:skip=CKV2_AWS_62:DR bucket has no consumers
+  #checkov:skip=CKV_AWS_144:Former replica. Replication onto it, and from it, is off (accepted risk, Ram Vallamsetti, Dec 2026, issue 337).
+  #checkov:skip=CKV_AWS_145:SSE-S3 (AES256). The us-west-2 replica key was removed (accepted risk, Ram Vallamsetti, Dec 2026, issue 337).
   provider = aws.dr
   bucket   = "${var.name}-lake-dr-${local.account_id}"
 }
@@ -226,10 +229,8 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "replica" {
   bucket   = aws_s3_bucket.replica.id
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = var.replica_key_arn
+      sse_algorithm = "AES256" # Issue #337: replica key removed
     }
-    bucket_key_enabled = true
   }
 }
 
@@ -349,39 +350,15 @@ resource "aws_iam_role_policy" "replication" {
   policy = data.aws_iam_policy_document.replication.json
 }
 
-resource "aws_s3_bucket_replication_configuration" "lake" {
-  role   = aws_iam_role.replication.arn
-  bucket = aws_s3_bucket.lake.id
+# Issue #337 cost cut (2026-12-01): replication to the DR bucket was turned off with the
+# AWS CLI when the replica key was dropped. The DR bucket and the copies already in it
+# are kept. Forget the replication configuration without a destroy.
+removed {
+  from = aws_s3_bucket_replication_configuration.lake
 
-  rule {
-    id     = "replicate-everything"
-    status = "Enabled"
-
-    filter {}
-
-    delete_marker_replication {
-      status = "Enabled"
-    }
-
-    source_selection_criteria {
-      sse_kms_encrypted_objects {
-        status = "Enabled"
-      }
-    }
-
-    destination {
-      bucket        = aws_s3_bucket.replica.arn
-      storage_class = "STANDARD"
-      encryption_configuration {
-        replica_kms_key_id = var.replica_key_arn
-      }
-    }
+  lifecycle {
+    destroy = false
   }
-
-  depends_on = [
-    aws_s3_bucket_versioning.lake,
-    aws_s3_bucket_versioning.replica,
-  ]
 }
 
 # ---------------------------------------------------------------------------

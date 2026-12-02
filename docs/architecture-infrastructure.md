@@ -334,17 +334,24 @@ Monitoring is sized to stay inside CloudWatch's free 10 metrics, 10 alarms and 3
 
 ## FedRAMP Moderate alignment
 
-Meeting the FedRAMP Moderate technical controls (NIST SP 800-53 Rev 5) raises the monthly bill from about \$0.25 to **about \$22–36 (typically ~\$28)**. Most of that is Security Hub, Inspector, AWS Config, encryption keys and an external health check. The Terraform starter below sets all of it up.
+An earlier estimate said meeting the FedRAMP Moderate technical controls (NIST SP 800-53 Rev 5) raises the monthly bill from about \$0.25 to **about \$22–36 (typically ~\$28)**. Most of that was Security Hub's NIST standard, Inspector, AWS Config, encryption keys and an external health check.
 
-What changes from the base design:
+**Accepted risk, approved by Ram Vallamsetti (December 2026, cost reduction, refs #337).** The following are off on purpose. Switching the data lake to SSE-S3 (`AES256`) and removing replication reverses the [#330](https://github.com/ram290476/investor-dashboard/issues/330) keep-list item that kept customer-managed KMS encryption at rest (SC-28) on the lake:
 
-- **Security monitoring:** GuardDuty (detector and Lambda protection), Security Hub with the NIST 800-53 Rev 5 standard, Inspector, AWS Config, and CloudTrail management events plus write-only lake data events. CloudTrail Insights and GuardDuty S3 data-event protection are off.
+- Security Hub stays enabled. The NIST SP 800-53 Rev 5 standard is off.
+- Inspector scans ECR only. Lambda scanning is off.
+- GuardDuty keeps the detector. Lambda network logs, EBS malware protection, RDS login events, EKS audit logs, and the S3 malware protection plan are off. S3 data-event protection stays off.
+- The data lake and the us-west-2 bucket default to SSE-S3 (`AES256`). Cross-region replication is removed. Objects written before 2026-12-01 stay SSE-KMS under the primary data key. The us-west-2 replica of that key is pending deletion (deletes 2026-12-08). The audit key and the us-east-1 alerts key stay.
 
-- **Encryption keys:** customer-managed KMS keys (data, audit, DR replica, and a small us-east-1 key for the CloudFront alarm topic) replace AWS-managed keys. This reverses the base design's "cost trap" choice, because SC-12 and SC-28 call for keys you control.
+What the stack still runs, relative to the base design:
+
+- **Security monitoring:** GuardDuty detector (foundational CloudTrail, DNS, and flow-log sources only), Security Hub without the NIST 800-53 standard, Inspector on ECR, AWS Config on a daily recorder, and CloudTrail management events plus write-only lake data events. CloudTrail Insights, GuardDuty S3 data events, Lambda network logs, EBS malware protection, RDS login events, EKS audit logs, and the malware plan are off.
+
+- **Encryption keys:** the data key, the audit key, and a small us-east-1 key for the CloudFront alarm topic stay customer-managed and rotated yearly. The lake's default encryption is SSE-S3 (`AES256`), not that data key. There is no DR replica key. Audit records stay on the separate audit key (AU-9(4)). Pre-cut lake objects remain SSE-KMS under the data key.
 
 - **Audit records:** kept 30 months. CloudTrail objects stay in Standard for 90 days, then Glacier until expiration, in an Object-Locked bucket. AWS Config history stays in a separate versioned bucket (Standard for 12 months, then Glacier) with the same key, delete-deny policy and retention, because AWS Config cannot deliver to a bucket with Object Lock default retention.
 
-- **Disaster recovery:** the data lake is replicated from us-west-1 to us-west-2.
+- **Disaster recovery:** the data lake is not replicated from us-west-1 to us-west-2 (accepted risk, refs #337). The us-west-2 bucket remains as a stale copy whose default encryption is SSE-S3 (`AES256`). See the recovery table.
 
 - **Sign-in:** people sign in to AWS through IAM Identity Center with MFA; dashboard Cognito MFA is off (password-only) for now. The 12 provider API keys rotate every 90–365 days, with emailed reminders.
 
@@ -368,7 +375,7 @@ Every signal carries the same run_id and source_id, so one job run can be follow
 | External check | Synthetics canary every 15 min fetches health.json through CloudFront: HTTP 200, data under 90 min old in market hours, no stale P1 source | CloudWatch Synthetics | Artifacts 31 days |
 | API audit trail | All management events, lake object writes (not reads), Lambda invocations; integrity-validated log files. CloudTrail Insights is off | CloudTrail → Object-Locked S3 | 30 months (Standard 90 days, then Glacier) |
 | Configuration history | Every resource change, continuously | AWS Config → config bucket (versioned, KMS, delete-deny; no Object Lock, which Config does not support) | 30 months |
-| Threats and vulnerabilities | GuardDuty findings (incl. malware scans of downloaded IR and fund-filing documents), Inspector CVEs, Security Hub NIST 800-53 control results | Security Hub | 90 days of findings |
+| Threats and vulnerabilities | GuardDuty findings from the foundational detector (malware plan off; Lambda network logs, EBS, RDS, and EKS features off), Inspector CVEs on ECR images, Security Hub findings with the NIST 800-53 standard off | Security Hub | 90 days of findings |
 
 Alarms and EventBridge rules publish to two SNS topics: **ops** for reliability and **security** for incident response. `invdash-alert-notifier` subscribes to both, and to the CloudFront topic in us-east-1, and is the only publisher to the inboxes.
 
@@ -403,7 +410,9 @@ Recovery targets (CP-2, CP-9, CP-10):
 | Bad data or deleted file | 0 (every version kept 90 days) | 30 min | Restore the prior S3 object version, rebuild serving files |
 | Source outage | 0 (watermark catch-up) | Next run | Failover chain to backup source; catch-up when the primary returns |
 | Bad deploy | 0 | 10 min | Re-point Lambda aliases to the previous immutable image tag |
-| us-west-1 regional outage | Minutes (replication lag) | 4 h | terraform apply with region set to us-west-2 (and dr_region set to another region, e.g. us-east-2), using the replica bucket and replica key |
+| us-west-1 regional outage | No continuous replica. Recovery point is the last version still in us-west-1, or whatever was already copied to us-west-2 before replication was removed | Rebuild when us-west-1 returns, or copy the existing us-west-2 objects by hand | No cross-region replication and no replica key (accepted risk, refs #337). New objects are SSE-S3 (`AES256`) in us-west-1 only. Do not `terraform apply` into us-west-2 against the replica key. See the note under this table |
+
+**Regional recovery (accepted risk, refs #337).** Cross-region replication is off, new lake objects are SSE-S3 (`AES256`) in us-west-1 only, and the us-west-2 replica KMS key is pending deletion (deletes 2026-12-08). A regional outage is not a failover onto a live replica. When us-west-1 returns, restore versioned objects there (SSE-S3 for objects written since the cut; older objects remain SSE-KMS under the primary data key). The us-west-2 bucket is a stale copy: objects already there stay, nothing new is copied, and its default encryption is AES256. Copies written before the cut were encrypted with the replica key. To read those, cancel that key's deletion before 2026-12-08, or replicate the primary multi-Region data key back into us-west-2. Do not point this Terraform at us-west-2 and apply against that key.
 
 Practices built into the jobs:
 
@@ -421,7 +430,7 @@ Testing (CP-4):
 
 - **Quarterly game day:** disable a primary source, delete a curated file and restore it, redrive the dead-letter queue.
 
-- **Yearly regional drill:** rebuild from the replica in us-west-2.
+- **Yearly regional drill:** rehearse a rebuild from versioned us-west-1 objects. There is no live cross-region replica to fail over to (refs #337). While the pre-cut us-west-2 copies are still readable, include them in the rehearsal.
 
 - Each drill and each incident ends with a short written review, kept in the project.
 
@@ -476,9 +485,9 @@ Compensating controls:
 
 - **Least privilege:** each job role can write only its own lake prefix and read only the keys it uses.
 
-- **Network monitoring:** GuardDuty Lambda Protection watches network activity of functions outside a VPC too, which keeps SI-4 covered ([AWS docs](https://docs.aws.amazon.com/guardduty/latest/ug/lambda-protection.html)).
+- **Network monitoring:** the GuardDuty detector stays on for its foundational sources. Lambda network logs are off (accepted risk, refs #337), so they do not cover functions outside a VPC. The host allowlist is what limits where jobs connect.
 
-- **Code checks:** Inspector scans the image and functions; pip-audit and Checkov run in CI.
+- **Code checks:** Inspector scans the container image in ECR only. Lambda scanning is off (accepted risk, refs #337). pip-audit and Checkov run in CI.
 
 - **Software allowlist:** the jobs' HTTP client refuses hosts that aren't in the source catalog (built: app/http_client.py).
 
@@ -499,7 +508,7 @@ Two cost-saving choices from the base design fall short of Moderate and are chan
 | Base-design choice | Effect under FedRAMP Moderate | Resolution |
 |----|----|----|
 | Logs kept 14 days in CloudWatch | Yes: falls short of AU-11 retention | **Changed:** 400 days in CloudWatch, 30 months in S3 |
-| AWS-managed KMS keys | Partly: SC-28 is met, but SC-12 key control and AU-9(4) audit-log separation need your own keys | **Changed:** data, audit and DR replica keys |
+| AWS-managed KMS keys | Partly: SC-28 is met, but SC-12 key control and AU-9(4) audit-log separation need your own keys | **Changed** for the audit key, the us-east-1 alerts key, and the data key (DLQ, SNS, ECR, and lake objects written before 2026-12-01). **Accepted risk (refs #337):** the lake and the us-west-2 bucket default to SSE-S3 (`AES256`), replication is removed, and the DR replica key is pending deletion. That reverses the #330 CMK keep-list for the lake |
 | Lambdas outside a VPC, no NAT gateway | Yes: SC-7(5), AC-4 | **Kept** as an accepted risk (above) |
 | SSM Parameter Store instead of Secrets Manager | No, provided keys use your KMS key and follow a rotation schedule | **Kept**, with the data key and the rotation reminders |
 | Six summary metrics instead of one per source | No: SI-4 and AU-6 need the monitoring, not that kind of metric; ingestion_runs and logs cover each source | Kept |
@@ -522,18 +531,18 @@ The table maps each relevant Moderate control to how it is met and where it is b
 | AU-6 | Review and analysis | Security Hub, saved Logs Insights queries, weekly review. CloudTrail Insights is off | security_services, audit_logging, observability |
 | AU-9, AU-9(4) | Protect audit records | Object Lock (CloudTrail); versioning and deny-delete/deny-unversion policy (Config); separate audit key; log-file validation | audit_logging, kms |
 | AU-11 | Retention | 400 days in CloudWatch; 30 months in S3 | audit_logging, observability |
-| CA-7 | Continuous monitoring | Security Hub NIST 800-53 Rev 5 standard over AWS Config data | security_services |
+| CA-7 | Continuous monitoring | Security Hub account with the NIST SP 800-53 Rev 5 standard off (accepted risk, refs #337); GuardDuty detector; Inspector on ECR; AWS Config daily recording | security_services |
 | CM-2, CM-3, CM-6 | Baseline, change control, settings | Terraform; pull request + CI + approval gate; Checkov policy scan | all modules, ci.yml |
 | CM-8 | Component inventory | AWS Config continuous recording | audit_logging |
 | CP-2, CP-4 | Contingency plan and testing | SLOs, recovery table, quarterly game days, yearly regional drill | observability, this doc |
-| CP-6, CP-9, CP-10 | Alternate storage, backup, recovery | Versioning; cross-region replica with replica key; immutable images | data_lake, kms |
+| CP-6, CP-9, CP-10 | Alternate storage, backup, recovery | Versioning in us-west-1; SSE-S3 (`AES256`); no cross-region replication (accepted risk, refs #337). The us-west-2 bucket keeps older copies only. Immutable images | data_lake, kms |
 | IA-2(1), IA-2(2) | MFA | IAM Identity Center MFA for AWS; Cognito dashboard MFA currently off (password-only; Plus threat protection on) | account setup, app |
 | IA-5 | Authenticator management | No long-lived CI keys (OIDC); API keys in SSM with the data key, rotated every 90–365 days with daily reminders; IAM password policy | ci.yml, security_services, api_keys |
 | IR-4, IR-5, IR-6 | Incident handling and reporting | GuardDuty + EventBridge → security email; review template | alerting, security_services |
-| RA-5, SI-2 | Vulnerability scanning, flaw fixes | Inspector on image and functions; pip-audit and Checkov in CI | security_services, ci.yml |
+| RA-5, SI-2 | Vulnerability scanning, flaw fixes | Inspector on the container image (ECR) only; Lambda scanning off (accepted risk, refs #337); pip-audit and Checkov in CI | security_services, ci.yml |
 | SC-8 | Encryption in transit | TLS 1.2+ enforced on S3, SQS, SNS; CloudFront TLS 1.2 policy | data_lake, alerting, app |
 | SC-12, SC-13, SC-28 | Keys, FIPS crypto, encryption at rest | Customer-managed KMS keys rotated yearly; FIPS endpoints for app calls | kms, outputs |
-| SI-3 | Malicious code protection | GuardDuty Malware Protection scans downloaded documents in raw/company_ir/ and raw/fund_filings/ | security_services |
+| SI-3 | Malicious code protection | Not met for lake objects. The GuardDuty malware plan is removed (accepted risk, refs #337). `raw/company_ir/` and `raw/fund_filings/` are not scanned | security_services |
 | SI-4 | System monitoring | GuardDuty, alarms, external canary, AWS Health events | security_services, observability, alerting |
 | SI-7 | Integrity | CloudTrail digest validation; immutable image tags | audit_logging, data_lake |
 | SI-11 | Error handling | Dead-letter queue; errors logged by type without secrets | data_lake, app |
@@ -546,7 +555,7 @@ AWS list prices, us-east-1, checked 3 Oct 2026 · usage estimated from the data 
 
 The chart uses us-east-1 prices. In us-west-1 only S3 costs more (cents at this size); the us-east-1 alerts key adds \$1, giving \$22–36. The separate AWS Config bucket adds well under \$0.10 a month (a few MB of history a month at \$0.026/GB, with a bucket key keeping KMS requests negligible).
 
-Security Hub and Config costs scale with how often resources change, so batching deploys keeps them near the low end. Hourly canary checks save about \$2.50. Malware Protection for S3 is \$0.09/GB scanned plus \$0.215 per 1,000 objects evaluated after a small free tier; the plan covers downloaded IR and fund-filing documents only. The \$40 budget alert gives headroom above the high estimate.
+Security Hub and Config costs scale with how often resources change, so batching deploys keeps them near the low end. The December 2026 cuts (accepted risk, refs #337) turn the NIST standard off, leave Inspector on ECR only, disable the GuardDuty add-ons, and remove the malware plan. Malware Protection for S3, if the plan were recreated, is \$0.09/GB scanned plus \$0.215 per 1,000 objects evaluated after a small free tier; nothing in the lake is scanned while the plan stays removed. The hourly canary default saves about \$2.50 versus a 15-minute canary. The \$40 budget alert gives headroom above the high estimate.
 
 Price sources: [GuardDuty](https://aws.amazon.com/guardduty/pricing/), [Security Hub CSPM](https://aws.amazon.com/security-hub/cspm/pricing/), [Config](https://aws.amazon.com/config/pricing/), [Inspector](https://aws.amazon.com/inspector/pricing/), [KMS](https://aws.amazon.com/kms/pricing/), [CloudTrail](https://aws.amazon.com/cloudtrail/pricing/), [Synthetics](https://aws.amazon.com/blogs/aws/new-use-cloudwatch-synthetics-to-monitor-sites-api-endpoints-web-workflows-and-more/), [X-Ray](https://lumigo.io/learn/what-is-aws-x-ray/), [EventBridge](https://aws.amazon.com/eventbridge/pricing/), [Cognito](https://aws.amazon.com/cognito/pricing/).
 
@@ -556,10 +565,10 @@ The starter (investor-dashboard-infra.zip, AWS provider 6.x) deploys everything 
 
 | Module or file | Creates |
 |----|----|
-| kms | Data key (multi-Region, with a us-west-2 replica) and a separate audit key, rotated yearly |
-| data_lake | Lake bucket with versioning, KMS and TLS-only access, replicated to us-west-2; job dead-letter queue; ECR repo with immutable tags |
+| kms | Data key (multi-Region primary; the us-west-2 replica key is removed, refs #337) and a separate audit key, rotated yearly |
+| data_lake | Lake bucket with versioning, SSE-S3 (`AES256`) and TLS-only access; cross-region replication removed (refs #337). The us-west-2 bucket remains, also `AES256`, holding copies already written. Job dead-letter queue; ECR repo with immutable tags |
 | audit_logging | CloudTrail with write-only lake data events and validation into an Object-Locked audit bucket (Insights off; Glacier after 90 days); AWS Config into its own versioned config bucket |
-| security_services | GuardDuty detector and Lambda protection (S3 data-event protection off; malware scanning limited to downloaded documents); Security Hub NIST 800-53 Rev 5; Inspector; Access Analyzer; account guardrails |
+| security_services | GuardDuty detector with paid features and the malware plan off (accepted risk, refs #337); Security Hub with the NIST 800-53 Rev 5 standard off; Inspector for ECR only; Access Analyzer; account guardrails |
 | alerting | Encrypted ops and security topics; 9 EventBridge rules, including API key changes; per-issue email and optional SMS caps on fixed Pacific clock windows |
 | us_east_1 | CloudFront 5xx alarm with its own encrypted topic and key; forwarding of IAM and root sign-in events to the primary region |
 | observability | Log groups, saved queries, alarms with SLO burn rates, 2 dashboards, canary, \$40 budget |

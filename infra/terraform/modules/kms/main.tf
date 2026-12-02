@@ -90,20 +90,28 @@ resource "aws_kms_alias" "data" {
   target_key_id = aws_kms_key.data.key_id
 }
 
-resource "aws_kms_replica_key" "data_dr" {
-  provider = aws.dr
+# Issue #337 cost cut (2026-12-01): the us-west-2 DR replica key and its alias were
+# removed with the AWS CLI (replica scheduled for deletion with a 7-day window). The
+# primary stays Multi-Region, so the same key material can be replicated back to
+# us-west-2 at any time to read the DR copies written before the cut.
+removed {
+  from = aws_kms_replica_key.data_dr
 
-  description             = "${var.name} application data (DR replica)"
-  primary_key_arn         = aws_kms_key.data.arn
-  deletion_window_in_days = 30
-  policy                  = data.aws_iam_policy_document.data_key_full.json
+  lifecycle {
+    destroy = false
+  }
 }
 
-resource "aws_kms_alias" "data_dr" {
-  provider = aws.dr
+removed {
+  from = aws_kms_alias.data_dr
 
-  name          = "alias/${var.name}-data"
-  target_key_id = aws_kms_replica_key.data_dr.key_id
+  lifecycle {
+    destroy = false
+  }
+}
+
+data "aws_region" "dr" {
+  provider = aws.dr
 }
 
 # ---------------------------------------------------------------------------
@@ -220,8 +228,10 @@ output "data_key_arn" {
   value = aws_kms_key.data.arn
 }
 
+# Same ARN the replica had (Multi-Region keys share one key id). Kept only so the
+# unchanged lake-replication IAM policy plans with no diff; no IAM change in #337.
 output "replica_key_arn" {
-  value = aws_kms_replica_key.data_dr.arn
+  value = "arn:${local.partition}:kms:${data.aws_region.dr.region}:${local.account_id}:key/${aws_kms_key.data.key_id}"
 }
 
 output "audit_key_arn" {
