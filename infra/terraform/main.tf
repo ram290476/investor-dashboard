@@ -23,7 +23,8 @@ module "kms" {
   trail_name = local.trail_name
 }
 
-# Data lake with versioning, encryption, and cross-region replication (CP-6, CP-9, SC-28).
+# Data lake with versioning and SSE-S3 (AES256). Cross-region replication is removed
+# (accepted risk, refs #337): the us-west-2 bucket keeps copies already written.
 module "data_lake" {
   source = "./modules/data_lake"
 
@@ -56,8 +57,9 @@ module "audit_logging" {
   object_lock_mode = var.audit_object_lock_mode
 }
 
-# GuardDuty, Security Hub (NIST 800-53 Rev 5), Inspector, Access Analyzer, account guardrails
-# (CA-7, RA-5, SI-3, SI-4, AC-6, CM-6).
+# GuardDuty detector with paid features disabled and the malware plan removed, Security Hub
+# without the NIST 800-53 standard, Inspector for ECR only, Access Analyzer, account guardrails
+# (CA-7, RA-5, SI-4, AC-6, CM-6). Accepted risk, refs #337.
 module "security_services" {
   source = "./modules/security_services"
 

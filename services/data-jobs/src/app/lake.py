@@ -2,8 +2,10 @@
 
 Writes go to the job's own key so concurrent jobs never overwrite each other, except
 the shared yearly price partitions, which use conditional read-merge-write
-(upsert_parquet). SSE-KMS with the data key is the bucket default, so callers pass
-nothing extra.
+(upsert_parquet). The bucket default is SSE-S3 (AES256) since the December 2026
+cost cut (refs #337), which reversed the #330 keep-list of customer-managed KMS
+on the lake. Callers pass no encryption arguments; S3 applies the bucket default.
+Objects written before 2026-12-01 stay SSE-KMS under the data key.
 
 Daily prices live in one Parquet object per ticker per year:
 
