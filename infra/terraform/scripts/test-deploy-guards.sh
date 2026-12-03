@@ -147,6 +147,33 @@ unset ALLOW_DESTROY MAX_DESTROY || true
 
 expect_gate 1 testdata/plan-lambda-delete.json
 
+# Issue #337: disabling a collector schedule is an in-place update. Deleting one is refused.
+jq -n '{
+  format_version: "1.2",
+  resource_changes: [
+    {
+      address: "module.jobs.aws_scheduler_schedule.job[\"daily-prices\"]",
+      mode: "managed",
+      type: "aws_scheduler_schedule",
+      change: {actions: ["update"]}
+    }
+  ]
+}' > "${tmp}/schedule-state-update.json"
+expect_gate 0 "${tmp}/schedule-state-update.json"
+
+jq -n '{
+  format_version: "1.2",
+  resource_changes: [
+    {
+      address: "module.jobs.aws_scheduler_schedule.job[\"daily-prices\"]",
+      mode: "managed",
+      type: "aws_scheduler_schedule",
+      change: {actions: ["delete"]}
+    }
+  ]
+}' > "${tmp}/schedule-delete.json"
+expect_gate 1 "${tmp}/schedule-delete.json"
+
 jq -n '{
   format_version: "1.2",
   resource_changes: [

@@ -30,6 +30,14 @@ import boto3
 import polars as pl
 
 LAKE_BUCKET = os.getenv("LAKE_BUCKET", "")
+
+
+def local_root() -> str:
+    """Directory that replaces the lake bucket when collectors run on Hybrido.
+
+    Empty means the S3 client. Set by scripts/local_collect.py; Lambda leaves it unset.
+    """
+    return os.getenv("LAKE_LOCAL_DIR", "").strip()
 PRICES_PREFIX = "curated/prices_daily/"
 _SOFT_LAKE_CODES = frozenset({"AccessDenied", "AccessDeniedException", "NoSuchKey", "NotFound", "404"})
 # daily_prices (D4, Alpaca) rows win over backfill (DS-05, Yahoo) rows for the same ticker and date.
@@ -39,6 +47,16 @@ _s3 = None
 
 
 def s3():
+    """S3 client, or a filesystem client when LAKE_LOCAL_DIR is set.
+
+    The local client is not cached: tests and the CLI switch the directory per run.
+    The boto3 client stays cached for Lambda.
+    """
+    root = local_root()
+    if root:
+        from local_lake import LocalLake
+
+        return LocalLake(root)
     global _s3
     if _s3 is None:
         _s3 = boto3.client("s3")

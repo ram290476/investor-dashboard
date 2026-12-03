@@ -149,6 +149,52 @@ def emit_job_finished(job_id: str, run_id: str, outcome: str, detail: dict[str, 
             raise
 
 
+def ingestion_run_key(started_at: str, run_id: str) -> str:
+    """Partition path for one local job's ingestion_runs Parquet object."""
+    year, month = "unknown", "00"
+    text = str(started_at or "")
+    if len(text) >= 7 and text[4] == "-" and text[:4].isdigit() and text[5:7].isdigit():
+        year, month = text[:4], text[5:7]
+    safe = "".join(ch if ch.isalnum() or ch in "-._" else "_" for ch in str(run_id or "")) or "run"
+    return f"curated/ingestion_runs/year={year}/month={month}/{safe}.parquet"
+
+
+def persist_local_ingestion_runs(rows: list[dict[str, Any]]) -> str:
+    """Append one Parquet object for a local collector run. Not used on Lambda."""
+    import polars as pl
+
+    from lake import write_parquet
+
+    schema = {
+        "run_id": pl.Utf8,
+        "job": pl.Utf8,
+        "source_id": pl.Utf8,
+        "started_at": pl.Utf8,
+        "rows": pl.Int64,
+        "outcome": pl.Utf8,
+        "error_type": pl.Utf8,
+        "error": pl.Utf8,
+        "duration_ms": pl.Int64,
+    }
+    slim = [
+        {
+            "run_id": str(row.get("run_id") or ""),
+            "job": str(row.get("job") or ""),
+            "source_id": str(row.get("source_id") or ""),
+            "started_at": str(row.get("started_at") or ""),
+            "rows": int(row.get("rows") or 0),
+            "outcome": str(row.get("outcome") or ""),
+            "error_type": None if row.get("error_type") is None else str(row["error_type"]),
+            "error": None if row.get("error") is None else str(row["error"]),
+            "duration_ms": int(row.get("duration_ms") or 0),
+        }
+        for row in rows
+    ]
+    key = ingestion_run_key(slim[0]["started_at"], slim[0]["run_id"])
+    write_parquet(pl.DataFrame(slim, schema=schema), key)
+    return key
+
+
 def job_handler(
     job_id: str,
     persist_runs: Callable[[list[dict[str, Any]]], None] | None = None,
@@ -217,12 +263,20 @@ def job_handler(
                         "duration_ms": round((time.monotonic() - started) * 1000),
                     },
                 )
-                if persist_runs and _runs:
-                    try:
-                        persist_runs([dict(r, run_id=run_id, job=job_id) for r in _runs])
-                    except Exception:  # never let bookkeeping hide the real result
-                        logger.exception("persist_runs_failed")
-                if emit_event:
+                if _runs and (persist_runs or os.getenv("LOCAL_COLLECT") == "1"):
+                    stamped = [dict(r, run_id=run_id, job=job_id) for r in _runs]
+                    if persist_runs:
+                        try:
+                            persist_runs(stamped)
+                        except Exception:  # never let bookkeeping hide the real result
+                            logger.exception("persist_runs_failed")
+                    if os.getenv("LOCAL_COLLECT") == "1":
+                        try:
+                            persist_local_ingestion_runs(stamped)
+                        except Exception:  # never let bookkeeping hide the real result
+                            logger.exception("persist_runs_failed")
+                # Local runs have no EventBridge bus. Publishing would fail the job after a good collect.
+                if emit_event and os.getenv("LOCAL_COLLECT") != "1":
                     emit_job_finished(
                         job_id,
                         run_id,

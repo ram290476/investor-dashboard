@@ -178,6 +178,18 @@ Monthly series hold their last released value until the next release. Output goe
 
 Each job has its own role: read and write only its listed lake prefixes, read only its own API keys, publish only invdash.jobs events, and send failures to the dead-letter queue. Kalshi's documented host is now external-api.kalshi.com. The Atlanta and Cleveland Fed pages have no documented data API, so those adapters save the raw file first and find columns by header text. A layout change fails loudly and can be re-parsed from raw/.
 
+### Hybrido local Parquet collectors (issue #337)
+
+The 16 Parquet collectors can run on the Hybrido Mac mini and write the same keys under a local directory. `services/data-jobs/scripts/local_collect.py` calls the Lambda handlers. `LAKE_LOCAL_DIR` makes `lake.py` store those keys as files. Schemas and partition paths stay the ones the S3 writers use. `curated/ingestion_runs/` is written only for a local run. The runbook is [hybrido-local-parquet.md](runbooks/hybrido-local-parquet.md).
+
+`sync_parquet_to_lake.py` uploads those Parquet objects to `s3://invdash-lake-308639168050` with AWS profile `invdash-hybrido-parquet-write` (IAM Roles Anywhere role `arn:aws:iam::308639168050:role/invdash-hybrido-parquet-write`, already created). The upload uses `--sse AES256` and has no `--delete`. It is limited to the 23 prefixes in that script. The existing S3-to-Hybrido read-only mirror (PelFi: `curated/macro_daily/*`, `curated/release_calendar/*`, `curated/releases/*`, `serving/trend_metrics/*`, `serving/dashboard.json`) is not implemented in this repo and is not changed.
+
+`disable_hybrido_collector_schedules` defaults to false, so EventBridge Scheduler schedules stay ENABLED. Setting it true sets those schedules to DISABLED in place. The schedule resources, Lambdas, and event rules stay. That is an update, not a destroy or replace. Do not flip it until local collection and the upward sync are in use. Event rules still start migrated jobs, including `q2-company-ir-extract` after Q2C and `trend-metrics` after a Job Finished event.
+
+These six jobs stay on AWS. They write JSON or raw objects, not the Parquet set above: `q2-company-ir-collect` (Q2C), `q2-company-ir-serve`, `deep-dive-collect`, `fund-profile`, `dashboard-build`, and `status-feed`. `dashboard-build` still publishes `serving/dashboard.json` on its own schedule, and only when a Job Finished event has marked the dashboard pending. Local collectors do not publish that event.
+
+A cost review put the KMS request saving from this pipeline at about **$4 per month**. The issue #337 premise of about $50 per month was high. The data key remains for the jobs repository, the queue, Lambda environment encryption, SSM, DynamoDB, and Scheduler payloads. The lake bucket default is already SSE-S3. Confirm the $4 figure in Cost Explorer after cutover. Refreshing the expired AWS sign-in is a separate task (acceptance criterion 6).
+
 ### Refresh status and outbound allowlist
 
 - **Status feed** (serving/status.json, behind sign-in): for each job, its name, status (ok, partial, failed, never_run), last_run, last_outcome, failed_sources, next_run and trigger. next_run skips weekends and NYSE or federal holidays. Event-driven jobs leave next_run empty and set trigger (Trend metrics after market close and release day; ticker backfill when a ticker is added). Updates use S3 conditional writes, so concurrent jobs can't overwrite each other.
@@ -231,7 +243,7 @@ Why not Fargate or EC2: a t4g.small or Fargate task running 24/7 costs more than
 
 The full stack, **including monitoring, alerting and health dashboards**, costs about **\$0.25 a month**, or about \$1.60 with a custom domain. Prices are us-west-1 list prices (AWS Price List API, checked 6 Oct 2026); usage figures are estimates from the catalog's call counts. Compared with us-east-1 only S3 is dearer (about 13%); Lambda, KMS, Config and the free allowances are the same.
 
-This table is the base stack. With the FedRAMP Moderate controls the total is about \$22–36 a month; see "Cost of the Moderate controls".
+This table is the base stack. With the FedRAMP Moderate controls the total is about \$22–36 a month; see "Cost of the Moderate controls". A later cost review of the #337 premise (about \$50 a month of KMS on this pipeline) measured about **\$4 a month**. That is the KMS request saving expected once collection runs locally and new lake objects stay on SSE-S3. It is not a reason to delete the data key.
 
 | Component | Price and free allowance | Our monthly use | Est. \$/month |
 |----|----|----|----|
