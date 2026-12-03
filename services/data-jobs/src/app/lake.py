@@ -38,6 +38,8 @@ def local_root() -> str:
     Empty means the S3 client. Set by scripts/local_collect.py; Lambda leaves it unset.
     """
     return os.getenv("LAKE_LOCAL_DIR", "").strip()
+
+
 PRICES_PREFIX = "curated/prices_daily/"
 _SOFT_LAKE_CODES = frozenset({"AccessDenied", "AccessDeniedException", "NoSuchKey", "NotFound", "404"})
 # daily_prices (D4, Alpaca) rows win over backfill (DS-05, Yahoo) rows for the same ticker and date.

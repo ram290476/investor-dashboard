@@ -8,6 +8,7 @@ the same If-Match and If-None-Match rules lake.py uses for upserts.
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -107,10 +108,15 @@ class LocalLake:
                 raise _precondition("PreconditionFailed")
             if if_none == "*" and current is not None:
                 raise _precondition("PreconditionFailed")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_name(path.name + ".tmp")
-            temporary.write_bytes(payload)
-            temporary.replace(path)
+            previous = os.umask(0o077)
+            try:
+                _mkdir_private(path.parent)
+                temporary = path.with_name(path.name + ".tmp")
+                temporary.write_bytes(payload)
+                temporary.replace(path)
+                path.chmod(0o600)
+            finally:
+                os.umask(previous)
             return {"ETag": self._etag(payload)}
 
     def get_object(self, *, Bucket: str, Key: str) -> dict:
@@ -142,6 +148,21 @@ class LocalLake:
         if name != "list_objects_v2":
             raise ValueError(f"unsupported paginator: {name}")
         return _Paginator(self)
+
+
+def _mkdir_private(path: Path) -> None:
+    """Create missing parents at mode 0700. Leave directories that already exist alone."""
+    missing: list[Path] = []
+    current = path
+    while not current.exists():
+        missing.append(current)
+        if current.parent == current:
+            break
+        current = current.parent
+    path.mkdir(parents=True, exist_ok=True)
+    for directory in reversed(missing):
+        if directory.is_dir():
+            directory.chmod(0o700)
 
 
 def read_bytes(root: str, key: str) -> bytes:

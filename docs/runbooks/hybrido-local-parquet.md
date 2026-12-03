@@ -1,6 +1,8 @@
 # Hybrido local Parquet collectors
 
-Issue [#337](https://github.com/ram290476/investor-dashboard/issues/337). The 16 Parquet collectors can run on the Hybrido Mac mini and upload Parquet to the lake. AWS schedules stay on until `disable_hybrido_collector_schedules` is set to true in a later deploy. Do not `terraform apply` from a laptop. Do not flip that flag until a local run and a dry-run of the upload have been checked.
+Issue [#337](https://github.com/ram290476/investor-dashboard/issues/337). The 16 Parquet collectors can run on the Hybrido Mac mini and upload Parquet to the lake. AWS schedules stay on until `disable_hybrido_collector_schedules` is set to true in a later deploy. Do not `terraform apply` from a laptop.
+
+**Hard cutover gate.** Do not set `disable_hybrido_collector_schedules` until Job Finished events are emitted to EventBridge from the local runs, or an equivalent trigger exists. Local runs skip `emit_job_finished`. That stalls `dashboard-build` (it publishes only when a Job Finished event left the dashboard pending), `status-feed` (`job:*`), and the rest of the AWS event chain (`trend-metrics`, extract, and the other `job:` rules). The approved write role is an S3 role. This repo does not add `events:PutEvents` to it. Turning the schedules off before that gate leaves `serving/dashboard.json` and `serving/status.json` stale.
 
 A cost review measured the KMS request saving for this pipeline at about **$4 per month**. The ~$50 figure in the issue was high. The data key stays for the jobs image, the dead-letter queue, Lambda environment encryption, SSM parameters, the prefs table, and Scheduler payloads. Refreshing the expired AWS sign-in is not part of this change.
 
@@ -15,7 +17,7 @@ python services/data-jobs/scripts/local_collect.py run <name> --lake-dir /var/li
 
 `list` prints job ids, America/New_York schedules, triggers, Parquet prefixes, and `API_KEY_*` names. The companion repo `ram290476/hybrid-cloud-dashboard` (branch `cursor/hybrid-cloud-v2-4a4d`) owns the cron, the Mac mini process supervisor, and wiring those env vars. Collectors must not bind port 8080. That port is Hybrido Tilt.
 
-The handlers are the Lambda handlers. `LAKE_LOCAL_DIR` stores object keys as files, so partition paths and Parquet schemas match S3. A local run also writes `curated/ingestion_runs/year=<YYYY>/month=<MM>/<run_id>.parquet`. It does not publish EventBridge `Job Finished` events.
+The handlers are the Lambda handlers. `LAKE_LOCAL_DIR` stores object keys as files, so partition paths and Parquet schemas match S3. A local run writes `curated/ingestion_runs/year=<YYYY>/month=<MM>/<run_id>.parquet`. That prefix is a new dataset: no Lambda handler passes `persist_runs`, so there is nothing historical to seed there. Local runs do not publish EventBridge `Job Finished` events. See the hard cutover gate above.
 
 Tickers come from `WATCHLIST_TICKERS` (comma-separated, every valid symbol, plus the usual base tickers inside `watchlist_universe` / `collection_universe`) when `LOCAL_COLLECT=1`. If that variable is unset, the run scans the prefs table the same way Lambda does. Do not hard-code a ticker list in the companion.
 
@@ -57,7 +59,8 @@ Set by the CLI:
 | Variable | Value |
 | --- | --- |
 | `LOCAL_COLLECT` | `1` |
-| `LAKE_LOCAL_DIR` | absolute lake directory |
+| `LAKE_LOCAL_DIR` | absolute lake directory, mode `0700`, and not the PelFi mirror directory |
+| `LAKE_BUCKET` | lake bucket name. The CLI sets `invdash-lake` when this is empty so handlers that require it can run. Set the real bucket name before sync |
 | `POWERTOOLS_TRACE_DISABLED` | `true` |
 | `POWERTOOLS_SERVICE_NAME` | `invdash` |
 | `POWERTOOLS_METRICS_NAMESPACE` | `InvestorDashboard` |
@@ -66,26 +69,54 @@ Set by the CLI:
 
 The companion also supplies `WATCHLIST_TICKERS` or prefs credentials, the `API_KEY_*` values for that job, `SEC_USER_AGENT` where the Lambda environment has it, `OPTIONS_ENABLED`, `MAX_USER_TICKERS`, and the `BACKFILL_*` knobs.
 
+Keep the env file at mode `0600` and the lake directory at mode `0700`. LocalLake creates new files at `0600` and new directories at `0700`.
+
 ## Upward sync
 
 ```bash
-python services/data-jobs/scripts/sync_parquet_to_lake.py --lake-dir /var/lib/invdash/lake --dry-run
-python services/data-jobs/scripts/sync_parquet_to_lake.py --lake-dir /var/lib/invdash/lake
+LAKE_BUCKET=<lake-bucket> python services/data-jobs/scripts/sync_parquet_to_lake.py --lake-dir /var/lib/invdash/lake --dry-run
+LAKE_BUCKET=<lake-bucket> python services/data-jobs/scripts/sync_parquet_to_lake.py --lake-dir /var/lib/invdash/lake
+LAKE_BUCKET=<lake-bucket> python services/data-jobs/scripts/sync_parquet_to_lake.py --lake-dir /var/lib/invdash/lake --include-serving-json
 ```
 
-Dry-run calls `aws s3api list-objects-v2` only and prints `create`, `update`, or `skip` plus a summary. It does not put objects. The upload command is `aws s3 sync` per prefix with `--profile invdash-hybrido-parquet-write`, `--sse AES256`, `--exclude *`, `--include *.parquet`. The script refuses `--delete`. A prefix with no local directory is skipped, so a collector that has not run yet does not fail the rest of the upload.
+`--lake-dir` must be a different directory from PelFi's downward mirror. When `HYBRIDO_MIRROR_DIR` is set to that mirror, the script refuses a lake directory that is the same path or nested with it.
+
+Dry-run calls `aws s3api list-objects-v2` only and prints `create`, `update`, or `skip` plus a summary. It compares size and last-modified time, the same rule as `aws s3 sync`. It does not use ETags. It does not put objects. The Parquet upload is `aws s3 sync` per prefix with `--profile invdash-hybrido-parquet-write`, `--sse AES256`, `--content-type application/vnd.apache.parquet`, `--exclude *`, `--include *.parquet`. The script refuses `--delete`. A prefix with no local directory is skipped, so a collector that has not run yet does not fail the rest of the upload.
+
+`--include-serving-json` is off by default. Turn it on at cutover, or the AWS dashboard inputs go stale. It uploads only:
+
+- `serving/filings/<T>.json`
+- `serving/fundamentals_quarterly.json`
+- `serving/trend_metrics/latest/<T>.json`
+- `curated/release_calendar/upcoming.json`
+
+Each copy uses `--sse AES256` and `--content-type application/json`. `serving/dashboard.json` is never uploaded. `dashboard-build` still writes that object on AWS.
 
 Allowlist (23 prefixes):
 
 `curated/prices_daily`, `curated/prices_hourly`, `curated/news_articles`, `curated/news_daily`, `curated/filings`, `curated/events`, `curated/events_daily`, `curated/contracts`, `curated/contract_opportunities`, `curated/macro_daily/source=fred`, `curated/fundamentals_quarterly`, `curated/company_metrics`, `curated/short_interest`, `curated/options_daily`, `curated/releases`, `curated/macro_daily/source=releases`, `curated/sec_filings`, `curated/fund_holdings`, `curated/manager_holdings`, `curated/fund_filings`, `curated/fund_universe`, `serving/trend_metrics`, `curated/ingestion_runs`.
 
-The profile must assume `arn:aws:iam::308639168050:role/invdash-hybrido-parquet-write`. This repo does not create that role or any secret. The role should allow `s3:ListBucket`, `s3:GetObject`, and `s3:PutObject` on those prefixes only, with no `s3:DeleteObject` and no console access.
+Ram approved the role `invdash-hybrido-parquet-write` and its inline policy on 2 Dec 2026. The role exists. This repo does not create it and does not change IAM. The IAM Roles Anywhere trust anchor, profile, and certificate are still pending Ram's creation, so the profile `invdash-hybrido-parquet-write` cannot assume the role yet.
 
-Seed the local directory once with a read-only download of those prefixes (no `--delete`) before the first local collect, so upserts see existing rows. That seed is not the PelFi downward mirror and it is not this upload script.
+The upload uses list and put. Dry-run reads size and `LastModified` from `list-objects-v2`, which is `s3:ListBucket`. It does not call `s3:GetObject`. Leave the approved inline policy as it is. If that policy includes `s3:GetObject`, it is not required for this upload; the seed download should use the read-only mirror principal instead. Do not add `s3:GetObject` if the approved policy does not already have it. Do not add `s3:DeleteObject` or `events:PutEvents`.
+
+`curated/ingestion_runs` is new. Do not expect objects there before the first local run.
+
+## Cutover order
+
+Running the local writers and the AWS writers at the same time overwrites shared yearly partitions (`curated/prices_daily`, and any other key both sides upsert). Use this order:
+
+1. Seed the local lake directory with a read-only download of the existing Parquet prefixes. No `--delete`. Use a read-only principal. The directory must not be PelFi's mirror directory.
+2. Do not continue until the Job Finished gate above is met.
+3. Disable the AWS Scheduler schedules for the migrated collectors (`disable_hybrido_collector_schedules = true`). That is an in-place update. Event rules stay.
+4. Sync local Parquet up, with `--include-serving-json`.
+5. Enable the local cron.
+
+Until step 3, leave the local cron off so the two writers do not share a partition.
 
 ## Downward mirror
 
-PelFi's IRA routine keeps a read-only sync from S3 to Hybrido for `curated/macro_daily/*`, `curated/release_calendar/*`, `curated/releases/*`, `serving/trend_metrics/*`, and `serving/dashboard.json`. Nothing in this change edits that sync. The upward script does not upload `serving/dashboard.json` or `curated/release_calendar`, and it never deletes the overlapping prefixes.
+PelFi's IRA routine keeps a read-only sync from S3 to Hybrido for `curated/macro_daily/*`, `curated/release_calendar/*`, `curated/releases/*`, `serving/trend_metrics/*`, and `serving/dashboard.json`. Nothing in this change edits that sync. The upward script never uploads `serving/dashboard.json` and never deletes. With `--include-serving-json` it does upload `curated/release_calendar/upcoming.json` and `serving/trend_metrics/latest/<T>.json`, which the mirror reads. Keep `--lake-dir` off the mirror directory so the upward tree and the downward tree stay separate.
 
 ## Jobs that stay on AWS
 
@@ -100,7 +131,7 @@ PelFi's IRA routine keeps a read-only sync from S3 to Hybrido for `curated/macro
 
 `prefs_api`, `sms_notifier`, and `key_rotation_check` are not collectors and stay on AWS.
 
-`dashboard-build` publishes on its weekday schedule only when a Job Finished event left the dashboard pending. Local collectors do not emit that event. After schedules are disabled, the dashboard JSON will go stale unless something still emits `Job Finished` on the default bus (`source` `invdash.jobs`) or a later change teaches the build to publish without that flag. The parquet-write role is not that principal.
+`dashboard-build` publishes on its weekday schedule only when a Job Finished event left the dashboard pending. `status-feed` rebuilds on every `job:*` event. Local collectors do not emit `Job Finished`. That is the hard cutover gate at the top of this page. The parquet-write role is not an EventBridge principal.
 
 ## Schedule flag
 

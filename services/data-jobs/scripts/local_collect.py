@@ -14,6 +14,7 @@ Environment set by `run` (do not export secrets into the shell history):
 
     LOCAL_COLLECT=1
     LAKE_LOCAL_DIR=<absolute path>
+    LAKE_BUCKET=<lake bucket name>   (default invdash-lake when unset; handlers require it non-empty)
     POWERTOOLS_TRACE_DISABLED=true
     POWERTOOLS_SERVICE_NAME=invdash
     POWERTOOLS_METRICS_NAMESPACE=InvestorDashboard
@@ -219,11 +220,18 @@ def catalog() -> dict:
     }
 
 
+# Non-empty placeholder. Local files ignore the bucket string. Sync reads LAKE_BUCKET itself
+# and does not accept this placeholder as the production bucket name.
+DEFAULT_LAKE_BUCKET = "invdash-lake"
+
+
 def prepare_env(lake_dir: Path) -> None:
     if not lake_dir.is_dir():
         raise SystemExit(f"lake dir does not exist or is not a directory: {lake_dir}")
     os.environ["LOCAL_COLLECT"] = "1"
     os.environ["LAKE_LOCAL_DIR"] = str(lake_dir.resolve())
+    if not os.environ.get("LAKE_BUCKET", "").strip():
+        os.environ["LAKE_BUCKET"] = DEFAULT_LAKE_BUCKET
     os.environ["POWERTOOLS_TRACE_DISABLED"] = "true"
     os.environ.setdefault("POWERTOOLS_SERVICE_NAME", "invdash")
     os.environ.setdefault("POWERTOOLS_METRICS_NAMESPACE", "InvestorDashboard")
@@ -235,7 +243,7 @@ class _Context:
     def __init__(self, name: str):
         self.function_name = f"local-{name}"
         self.memory_limit_in_mb = 1024
-        self.invoked_function_arn = "arn:aws:lambda:local:000000000000:function:local"
+        self.invoked_function_arn = "local"
         self.aws_request_id = "local"
 
 

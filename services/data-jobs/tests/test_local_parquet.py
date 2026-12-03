@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 from datetime import UTC, date, datetime
@@ -252,11 +252,51 @@ def test_local_api_keys_do_not_call_ssm(monkeypatch):
         api_keys.api_key("fred")
 
 
-def test_sync_allowlist_is_exact_and_commands_never_delete(tmp_path):
+@pytest.fixture
+def lake_bucket(monkeypatch):
+    monkeypatch.setenv("LAKE_BUCKET", "invdash-lake-example")
+    return "invdash-lake-example"
+
+
+def test_prepare_env_sets_lake_bucket(monkeypatch, tmp_path):
+    for name in (
+        "LAKE_BUCKET",
+        "LAKE_LOCAL_DIR",
+        "LOCAL_COLLECT",
+        "POWERTOOLS_TRACE_DISABLED",
+        "POWERTOOLS_SERVICE_NAME",
+        "POWERTOOLS_METRICS_NAMESPACE",
+        "AWS_DEFAULT_REGION",
+        "AWS_EC2_METADATA_DISABLED",
+    ):
+        monkeypatch.setenv(name, os.environ.get(name, ""))
+    monkeypatch.delenv("LAKE_BUCKET", raising=False)
+    local_collect.prepare_env(tmp_path)
+    assert os.environ["LAKE_BUCKET"] == local_collect.DEFAULT_LAKE_BUCKET
+    monkeypatch.setenv("LAKE_BUCKET", "invdash-lake-example")
+    local_collect.prepare_env(tmp_path)
+    assert os.environ["LAKE_BUCKET"] == "invdash-lake-example"
+    assert os.environ["LAKE_LOCAL_DIR"] == str(tmp_path.resolve())
+
+
+def test_local_files_are_owner_only(tmp_path):
+    import local_lake
+
+    key = "curated/demo/file.parquet"
+    local_lake.LocalLake(str(tmp_path)).put_object(Bucket="local", Key=key, Body=b"parquet")
+    written = tmp_path / key
+    assert written.is_file()
+    assert written.stat().st_mode & 0o777 == 0o600
+    assert written.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_sync_allowlist_is_exact_and_commands_never_delete(tmp_path, lake_bucket):
     assert sync.PREFIXES == EXPECTED_PREFIXES
-    assert sync.BUCKET == "invdash-lake-308639168050"
+    assert sync.bucket_name() == lake_bucket
     assert sync.PROFILE == "invdash-hybrido-parquet-write"
-    assert sync.ROLE_ARN == "arn:aws:iam::308639168050:role/invdash-hybrido-parquet-write"
+    assert sync.ROLE_NAME == "invdash-hybrido-parquet-write"
+    assert "308639168050" not in Path(sync.__file__).read_text()
+    assert "308639168050" not in Path(local_collect.__file__).read_text()
     assert sync.SSE == "AES256"
     assert "serving/dashboard.json" not in sync.PREFIXES
     assert "curated/release_calendar" not in sync.PREFIXES
@@ -264,8 +304,9 @@ def test_sync_allowlist_is_exact_and_commands_never_delete(tmp_path):
         argv = sync.build_sync_argv(tmp_path, prefix)
         assert "--delete" not in argv
         assert argv[argv.index("--sse") + 1] == "AES256"
+        assert argv[argv.index("--content-type") + 1] == sync.PARQUET_CONTENT_TYPE
         assert sync.PROFILE in argv
-        assert f"s3://{sync.BUCKET}/{prefix}" in argv
+        assert f"s3://{lake_bucket}/{prefix}" in argv
         listed = sync.build_list_argv(prefix)
         assert "--delete" not in listed
         assert listed[1:3] == ["s3api", "list-objects-v2"]
@@ -273,9 +314,11 @@ def test_sync_allowlist_is_exact_and_commands_never_delete(tmp_path):
         sync.check_prefix("serving/dashboard.json")
     with pytest.raises(SystemExit):
         sync.check_prefix("../etc")
+    with pytest.raises(SystemExit):
+        sync.build_cp_argv(tmp_path / "dash.json", "serving/dashboard.json")
 
 
-def test_dry_run_reports_create_update_skip_without_putting(tmp_path):
+def test_dry_run_uses_size_and_mtime_not_etag(tmp_path, lake_bucket):
     key = "curated/prices_daily/ticker=AAA/year=2026/prices.parquet"
     path = tmp_path / key
     path.parent.mkdir(parents=True)
@@ -283,13 +326,29 @@ def test_dry_run_reports_create_update_skip_without_putting(tmp_path):
     other = tmp_path / "curated/prices_daily/ticker=ZZZ/year=2026/prices.parquet"
     other.parent.mkdir(parents=True)
     pl.DataFrame({"ticker": ["ZZZ"], "close": [2.0]}).write_parquet(other)
+    newer = tmp_path / "curated/prices_daily/ticker=QQQ/year=2026/prices.parquet"
+    newer.parent.mkdir(parents=True)
+    pl.DataFrame({"ticker": ["QQQ"], "close": [3.0]}).write_parquet(newer)
     note = tmp_path / "curated/prices_daily/ticker=AAA/year=2026/state.json"
     note.write_text("{}", encoding="utf-8")
-    digest = hashlib.md5(path.read_bytes(), usedforsecurity=False).hexdigest()
     payload = {
         "Contents": [
-            {"Key": key, "Size": path.stat().st_size, "ETag": f'"{digest}"'},
-            {"Key": other.relative_to(tmp_path).as_posix(), "Size": 1, "ETag": '"not-the-local-file"'},
+            {
+                "Key": key,
+                "Size": path.stat().st_size,
+                "ETag": '"different-kms-etag"',
+                "LastModified": "2999-01-01T00:00:00+00:00",
+            },
+            {
+                "Key": other.relative_to(tmp_path).as_posix(),
+                "Size": 1,
+                "LastModified": "2999-01-01T00:00:00+00:00",
+            },
+            {
+                "Key": newer.relative_to(tmp_path).as_posix(),
+                "Size": newer.stat().st_size,
+                "LastModified": "2000-01-01T00:00:00+00:00",
+            },
         ]
     }
     calls = []
@@ -301,14 +360,73 @@ def test_dry_run_reports_create_update_skip_without_putting(tmp_path):
         return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(payload), stderr="")
 
     text = sync.dry_run(tmp_path, ("curated/prices_daily",), runner)
-    assert f"skip s3://{sync.BUCKET}/{key}" in text
-    assert f"update s3://{sync.BUCKET}/{other.relative_to(tmp_path).as_posix()}" in text
-    assert "summary create=0 update=1 skip=1" in text
+    assert f"skip s3://{lake_bucket}/{key}" in text
+    assert f"update s3://{lake_bucket}/{other.relative_to(tmp_path).as_posix()}" in text
+    assert f"update s3://{lake_bucket}/{newer.relative_to(tmp_path).as_posix()}" in text
+    assert "summary create=0 update=2 skip=1" in text
     assert "state.json" not in text
+    assert "serving/dashboard.json" not in text
     assert calls and all(item[1] == "s3api" for item in calls)
 
 
-def test_upload_uses_sync_without_delete(tmp_path):
+def test_serving_json_is_opt_in_and_excludes_the_dashboard(tmp_path, lake_bucket):
+    filings = tmp_path / "serving/filings/AAA.json"
+    filings.parent.mkdir(parents=True)
+    filings.write_text("{}", encoding="utf-8")
+    latest = tmp_path / "serving/trend_metrics/latest/ZZZ.json"
+    latest.parent.mkdir(parents=True)
+    latest.write_text("{}", encoding="utf-8")
+    fundamentals = tmp_path / "serving/fundamentals_quarterly.json"
+    fundamentals.write_text("{}", encoding="utf-8")
+    calendar = tmp_path / "curated/release_calendar/upcoming.json"
+    calendar.parent.mkdir(parents=True)
+    calendar.write_text("[]", encoding="utf-8")
+    dashboard = tmp_path / "serving/dashboard.json"
+    dashboard.write_text("{}", encoding="utf-8")
+    nested = tmp_path / "serving/filings/extra/nope.json"
+    nested.parent.mkdir(parents=True)
+    nested.write_text("{}", encoding="utf-8")
+    assert [key for _, key in sync.local_serving_json(tmp_path)] == [
+        "curated/release_calendar/upcoming.json",
+        "serving/filings/AAA.json",
+        "serving/fundamentals_quarterly.json",
+        "serving/trend_metrics/latest/ZZZ.json",
+    ]
+    calls = []
+
+    def runner(argv, check, capture_output, text):
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
+
+    assert sync.execute_sync(tmp_path, (), runner, include_serving_json=False) == 0
+    assert calls == []
+    assert sync.execute_sync(tmp_path, (), runner, include_serving_json=True) == 0
+    content_types = [argv[argv.index("--content-type") + 1] for argv in calls]
+    assert content_types == [sync.JSON_CONTENT_TYPE] * 4
+    destinations = [argv[4] for argv in calls]
+    assert all(item.startswith(f"s3://{lake_bucket}/") for item in destinations)
+    assert all("--delete" not in argv for argv in calls)
+    assert all(argv[1:3] == ["s3", "cp"] for argv in calls)
+    assert not any("dashboard.json" in " ".join(argv) for argv in calls)
+    text = sync.dry_run(tmp_path, (), runner, include_serving_json=True)
+    assert "serving/filings/AAA.json" in text
+    assert "serving/dashboard.json" not in text
+
+
+def test_lake_dir_must_not_be_the_mirror(monkeypatch, tmp_path, lake_bucket):
+    del lake_bucket
+    mirror = tmp_path / "mirror"
+    mirror.mkdir()
+    monkeypatch.setenv(sync.MIRROR_DIR_ENV, str(mirror))
+    with pytest.raises(SystemExit):
+        sync.assert_not_mirror(mirror)
+    other = tmp_path / "collect"
+    other.mkdir()
+    sync.assert_not_mirror(other)
+
+
+def test_upload_uses_sync_without_delete(tmp_path, lake_bucket):
+    del lake_bucket
     calls = []
 
     def runner(argv, check, capture_output, text):
