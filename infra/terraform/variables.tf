@@ -742,6 +742,52 @@ variable "jobs" {
   }
 }
 
+variable "disable_hybrido_collector_schedules" {
+  description = "When true, EventBridge Scheduler schedules for the Parquet collectors re-homed to Hybrido (issue #337) are set to DISABLED in place. Lambdas, IAM, log groups, and event rules stay. Default false keeps every schedule ENABLED. Flipping this is an in-place update, not a destroy or replace. Leave it false until local collection and the upward Parquet sync are running."
+  type        = bool
+  default     = false
+}
+
+variable "hybrido_collector_schedules" {
+  description = "Job keys whose Scheduler schedules disable in place when disable_hybrido_collector_schedules is true. Event-only migrated jobs are included so the set matches the 16 collectors; they have no schedule resource. The six JSON jobs that stay on AWS are excluded."
+  type        = set(string)
+  default = [
+    "daily-prices",
+    "hourly-prices",
+    "news-sentiment",
+    "regulatory-feeds",
+    "gov-contracts",
+    "macro-daily",
+    "q1-fundamentals",
+    "q2-company-ir-extract",
+    "short-interest",
+    "options-daily",
+    "backfill",
+    "price-reconcile",
+    "release-day",
+    "sec-filings",
+    "fund-filings",
+    "trend-metrics",
+  ]
+
+  validation {
+    condition = length(setintersection(var.hybrido_collector_schedules, toset([
+      "q2-company-ir-collect",
+      "q2-company-ir-serve",
+      "deep-dive-collect",
+      "fund-profile",
+      "dashboard-build",
+      "status-feed",
+    ]))) == 0
+    error_message = "JSON jobs that stay on AWS must not be in hybrido_collector_schedules."
+  }
+
+  validation {
+    condition     = alltrue([for name in var.hybrido_collector_schedules : contains(keys(var.jobs), name)])
+    error_message = "hybrido_collector_schedules must be a subset of var.jobs."
+  }
+}
+
 variable "enable_github_deploy" {
   description = "Create the GitHub OIDC provider and the invdash-terraform-deploy role used by .github/workflows/deploy.yml."
   type        = bool

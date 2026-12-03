@@ -33,8 +33,34 @@ def _valid(symbol: str) -> bool:
     return 1 <= len(symbol) <= 10 and symbol.replace(".", "").replace("-", "").isalnum() and symbol.isupper()
 
 
+def local_watchlist() -> list[str] | None:
+    """Tickers for a Hybrido run, or None when local collect should use DynamoDB.
+
+    LOCAL_COLLECT=1 and a non-empty WATCHLIST_TICKERS list (comma-separated) is the
+    whole user-ticker input. Symbols are uppercased and validated. Base tickers are
+    still added by collection_universe and watchlist_universe, the same as on Lambda.
+    Unset WATCHLIST_TICKERS keeps the DynamoDB scan so a local run with prefs access
+    still sees every watchlist ticker. The override is ignored unless LOCAL_COLLECT=1,
+    so a stray env var on Lambda cannot replace the table.
+    """
+    if os.getenv("LOCAL_COLLECT") != "1":
+        return None
+    raw = os.getenv("WATCHLIST_TICKERS", "").strip()
+    if not raw:
+        return None
+    symbols: list[str] = []
+    for part in raw.split(","):
+        sym = part.strip().upper()
+        if _valid(sym) and sym not in symbols:
+            symbols.append(sym)
+    return symbols
+
+
 def user_ticker_union(table_name: str = PREFS_TABLE, dynamodb=None) -> list[str]:
     """Scan only user_sub and tickers (the collector policy allows nothing else), most popular first."""
+    override = local_watchlist()
+    if override is not None:
+        return override
     table = (dynamodb or boto3.resource("dynamodb")).Table(table_name)
     counts: dict[str, int] = {}
     kwargs = {"ProjectionExpression": "user_sub, tickers", "Select": "SPECIFIC_ATTRIBUTES"}

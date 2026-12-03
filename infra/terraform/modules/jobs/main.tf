@@ -81,6 +81,18 @@ variable "reserved_concurrency" {
   default = null
 }
 
+variable "disable_collector_schedules" {
+  description = "When true, schedules whose keys are in collector_schedules_to_disable are DISABLED in place. false keeps every schedule ENABLED. for_each stays local.scheduled, so this is not a destroy or replace."
+  type        = bool
+  default     = false
+}
+
+variable "collector_schedules_to_disable" {
+  description = "Job keys eligible for an in-place DISABLED state. Keys with an empty schedule are not in local.scheduled and are ignored."
+  type        = set(string)
+  default     = []
+}
+
 data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 data "aws_region" "current" {}
@@ -384,11 +396,14 @@ resource "aws_iam_role_policy" "manage_schedules" {
   })
 }
 
+# for_each stays local.scheduled when collector schedules are disabled. state flips
+# ENABLED/DISABLED in place. Removing the key from for_each would destroy the schedule.
 resource "aws_scheduler_schedule" "job" {
   for_each                     = local.scheduled
   name                         = "${var.name}-${each.key}"
   schedule_expression          = each.value.schedule
   schedule_expression_timezone = "America/New_York"
+  state                        = var.disable_collector_schedules && contains(var.collector_schedules_to_disable, each.key) ? "DISABLED" : "ENABLED"
   kms_key_arn                  = var.data_key_arn
 
   flexible_time_window {
@@ -456,6 +471,11 @@ resource "aws_lambda_permission" "trigger" {
 
 output "function_names" {
   value = [for f in aws_lambda_function.job : f.function_name]
+}
+
+output "schedule_states" {
+  description = "Scheduler state for each job that has a schedule. DISABLED is an in-place update; the schedule resource stays."
+  value       = { for key, schedule in aws_scheduler_schedule.job : key => schedule.state }
 }
 
 output "log_group_names" {

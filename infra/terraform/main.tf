@@ -231,17 +231,19 @@ module "jobs" {
       schedule = var.backfill_resume_schedule
     }) : job
   }
-  lake_bucket_name           = module.data_lake.lake_bucket_name
-  lake_bucket_arn            = module.data_lake.lake_bucket_arn
-  data_key_arn               = module.kms.data_key_arn
-  audit_key_arn              = module.kms.audit_key_arn
-  dlq_arn                    = module.data_lake.dlq_arn
-  prefs_table_name           = module.user_prefs.table_name
-  prefs_collector_policy_arn = module.user_prefs.collector_read_policy_arn
-  prefs_event_source         = module.user_prefs.event_source
-  api_key_path               = module.api_keys.key_path
-  log_retention_days         = var.log_retention_days
-  reserved_concurrency       = var.lambda_reserved_concurrency
+  lake_bucket_name               = module.data_lake.lake_bucket_name
+  lake_bucket_arn                = module.data_lake.lake_bucket_arn
+  data_key_arn                   = module.kms.data_key_arn
+  audit_key_arn                  = module.kms.audit_key_arn
+  dlq_arn                        = module.data_lake.dlq_arn
+  prefs_table_name               = module.user_prefs.table_name
+  prefs_collector_policy_arn     = module.user_prefs.collector_read_policy_arn
+  prefs_event_source             = module.user_prefs.event_source
+  api_key_path                   = module.api_keys.key_path
+  log_retention_days             = var.log_retention_days
+  reserved_concurrency           = var.lambda_reserved_concurrency
+  disable_collector_schedules    = var.disable_hybrido_collector_schedules
+  collector_schedules_to_disable = var.hybrido_collector_schedules
 
   base_environment = {
     POWERTOOLS_SERVICE_NAME      = var.project

@@ -158,3 +158,92 @@ run "deep_dive_lake_prefixes_stay_least_privilege" {
     error_message = "company-IR serve may read the news rollup and must still write only serving/stock/."
   }
 }
+
+# Issue #337: disabling Hybrido collector schedules is an in-place state change.
+# The schedule resources stay in the plan (for_each is unchanged). JSON jobs stay ENABLED.
+run "hybrido_collector_schedules_stay_enabled_by_default" {
+  command = plan
+
+  assert {
+    condition     = var.disable_hybrido_collector_schedules == false
+    error_message = "disable_hybrido_collector_schedules must default to false."
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["daily-prices"] == "ENABLED"
+    error_message = "daily-prices must stay ENABLED when the Hybrido flag is false."
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["dashboard-build"] == "ENABLED"
+    error_message = "dashboard-build must stay ENABLED."
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["q2-company-ir-collect"] == "ENABLED"
+    error_message = "Q2C must stay ENABLED. It is not a migrated Parquet collector."
+  }
+}
+
+run "hybrido_collector_schedules_disable_in_place" {
+  command = plan
+
+  variables {
+    disable_hybrido_collector_schedules = true
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["daily-prices"] == "DISABLED"
+    error_message = "daily-prices schedule must disable in place."
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["backfill"] == "DISABLED"
+    error_message = "backfill schedule must disable in place."
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["release-day"] == "DISABLED"
+    error_message = "release-day schedule must disable in place."
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["macro-daily"] == "DISABLED"
+    error_message = "macro-daily schedule must disable in place."
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["dashboard-build"] == "ENABLED"
+    error_message = "dashboard-build stays scheduled on AWS."
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["q2-company-ir-collect"] == "ENABLED"
+    error_message = "Q2C stays scheduled on AWS."
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["deep-dive-collect"] == "ENABLED"
+    error_message = "deep-dive-collect stays scheduled on AWS."
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["fund-profile"] == "ENABLED"
+    error_message = "fund-profile stays scheduled on AWS."
+  }
+
+  assert {
+    condition     = contains(keys(module.jobs.schedule_states), "trend-metrics") == false
+    error_message = "trend-metrics is event-only and must not gain or lose a schedule resource."
+  }
+
+  assert {
+    condition     = contains(keys(module.jobs.schedule_states), "q2-company-ir-extract") == false
+    error_message = "q2-company-ir-extract is event-only and must not gain or lose a schedule resource."
+  }
+
+  assert {
+    condition     = contains(keys(module.jobs.schedule_states), "daily-prices")
+    error_message = "daily-prices schedule resource must remain when disabled."
+  }
+}
