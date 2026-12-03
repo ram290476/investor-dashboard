@@ -104,7 +104,7 @@ ALLOWED_HOSTS: frozenset[str] = frozenset(
     }
 )
 
-USER_AGENT = os.getenv("SEC_USER_AGENT", "invdash-collector (contact: set SEC_USER_AGENT)")
+USER_AGENT = os.getenv("SEC_USER_AGENT", "invdash-collector ram.vellamsetti+investordashboard@mail.grokbot.com")
 
 
 class HostNotAllowedError(RuntimeError):
