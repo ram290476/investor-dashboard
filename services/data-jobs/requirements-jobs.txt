@@ -6,3 +6,5 @@ httpx~=0.28
 croniter~=6.2
 holidays~=0.105
 openpyxl~=3.1
+# botocore (via aws-xray-sdk) needs python-dateutil<3; unpinned croniter pulls 4.0.0 and pip backtracks for ~1h.
+python-dateutil>=2.9,<3
