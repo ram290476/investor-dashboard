@@ -31,10 +31,11 @@ RUN git init -q . \
 FROM public.ecr.aws/lambda/python:3.12-arm64@sha256:43c5c3f9ebcfa6d849976719bfe0b8e041a5ead686a948a728262da7d868b051
 
 # AL2023 locks dnf to the image's release; --releasever=latest pulls the fixed package builds.
-# The second upgrade names pcre2, libcap, curl and ca-certificates so a missing package fails
-# the build instead of leaving those CVEs in place.
+# The second upgrade names packages so a missing package fails the build instead of leaving
+# those CVEs in place. gpgme, sqlite-libs, glibc and krb5-libs were flagged HIGH by Inspector
+# on invdash/jobs (2026-12-05).
 RUN dnf -y --releasever=latest upgrade --refresh \
- && dnf -y --releasever=latest upgrade pcre2 libcap curl ca-certificates \
+ && dnf -y --releasever=latest upgrade pcre2 libcap curl ca-certificates gpgme sqlite-libs glibc krb5-libs \
  && dnf clean all \
  && rm -rf /var/cache/dnf \
  && python -m pip install --no-cache-dir --upgrade "pip>=26.2" "setuptools>=78.1.1"
