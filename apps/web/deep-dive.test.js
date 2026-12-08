@@ -623,6 +623,7 @@ test("deep dive section chips abbreviate catalog titles and keep the full label 
     "Net income": "Net income",
     "Launches": "Launches",
     "Manufacturing footprint": "Mfg. footprint",
+    "Margin rates": "Margins",
     "Net sales by product": "Sales by product",
     "New factories": "Factories",
     "Operating income": "Op. income",
@@ -1797,4 +1798,71 @@ test("net income card shows a narrower loss and hides when empty", () => {
     },
   }, fakeDocument(false));
   assert.equal(byClass(hidden, "deep-dive-panel").length, 0);
+});
+
+test("margin rate card shows the percent, sparkline, and pattern label", () => {
+  const view = renderDeepDive({
+    ticker: "abcd",
+    deep_dive: {
+      sections: [{
+        id: "margins",
+        title: "Margin rates",
+        archetype: "growth_margin",
+        panels: [{
+          id: "margins-gross_margin",
+          kind: "headline-card",
+          title: "Gross margin",
+          kpis: [{
+            metric_id: "gross_margin",
+            label: "Gross margin",
+            unit: "ratio",
+            value: 0.5284,
+            period: "2027Q3",
+            qoq: -0.0055,
+            yoy: 0.0247,
+            sparkline: [0.5025, 0.5038, 0.5157, 0.5174, 0.5215, 0.5314, 0.5284],
+            approval_state: "proposed",
+            patterns: [{
+              kind: "inflection",
+              label: "Inflection to decline",
+              detail: "The change turned to decline after 5 periods of growth.",
+              detection: "pattern",
+              forecast: false,
+              note: "Pattern detection. Not a forecast.",
+            }],
+          }],
+          series: [{
+            metric_id: "gross_margin",
+            points: [
+              { period: "2027Q2", value: 0.5314, reported: true },
+              { period: "2027Q3", value: 0.5284, reported: true },
+            ],
+          }],
+          table: {
+            columns: [
+              { id: "period", label: "Period" },
+              { id: "gross_margin", label: "Gross margin", unit: "ratio" },
+            ],
+            rows: [{ cells: ["2027Q3", 0.5284] }],
+          },
+        }],
+      }],
+    },
+  }, fakeDocument(false));
+  const page = textOf(view);
+  assert.match(page, /Margin rates/);
+  assert.match(page, /52\.8%/);
+  assert.match(page, /QoQ/);
+  assert.match(page, /YoY/);
+  assert.match(page, /Pattern detection/);
+  assert.match(page, /Not a forecast/);
+  assert.match(page, /Inflection to decline/);
+  assert.match(page, /Pending review/);
+  assert.equal(byClass(view, "deep-dive-spark").length, 1);
+  const details = byClass(view, "deep-dive-details")[0];
+  assert.equal(details.tagName, "DETAILS");
+  assert.equal(details.getAttribute("open"), undefined);
+  assert.match(textOf(details), /Quarterly detail/);
+  assert.match(textOf(details), /52\.8%/);
+  assert.doesNotMatch(page, /MRVL|Marvell/);
 });

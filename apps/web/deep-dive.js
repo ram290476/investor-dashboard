@@ -181,6 +181,7 @@ const SECTION_SHORT_LABELS = {
   "energy projects & news": "Energy news",
   "public vehicle records": "Vehicle records",
   "segment gross margin": "Seg. margin",
+  "margin rates": "Margins",
   "government obligations": "Gov. obligations",
   "projected launches": "Proj. launches",
   "new factories": "Factories",
@@ -1253,7 +1254,10 @@ function renderTable(table, doc, emptyLabel) {
   for (const record of table.rows) {
     const row = el(doc, "tr");
     (record.cells || []).forEach((value, index) => {
-      const cell = el(doc, "td", "", value == null || value === "" ? "—" : String(value));
+      const unit = columns[index]?.unit;
+      const ratio = (unit === "ratio" || unit === "percent") && typeof value === "number";
+      const text = value == null || value === "" ? "—" : ratio ? formatDeepValue(value, unit) : String(value);
+      const cell = el(doc, "td", "", text);
       if (index === 0 && record.estimate) {
         cell.append(estimateBadge(doc));
         const link = sourceLink(doc, record.source_url, "Source");
