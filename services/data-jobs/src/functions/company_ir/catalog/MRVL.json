@@ -71,6 +71,24 @@
   "deep_dive": {
     "version": 1,
     "title": "Deep dive",
+    "derived": [
+      {
+        "metric_id": "gross_margin",
+        "op": "ratio",
+        "numerator": "gross_profit",
+        "denominator": "revenue_gaap",
+        "unit": "ratio",
+        "label": "Gross margin"
+      },
+      {
+        "metric_id": "operating_margin",
+        "op": "ratio",
+        "numerator": "operating_income",
+        "denominator": "revenue_gaap",
+        "unit": "ratio",
+        "label": "Operating margin"
+      }
+    ],
     "sections": [
       {
         "id": "end-market-mix",
@@ -108,6 +126,21 @@
           "net_income_gaap"
         ],
         "source_note": "SEC companyfacts. Pending review."
+      },
+      {
+        "id": "margins",
+        "title": "Margin rates",
+        "archetype": "growth_margin",
+        "placement": "primary",
+        "hide_when_empty": true,
+        "metrics": [
+          "gross_margin",
+          "operating_margin"
+        ],
+        "source_note": "Gross profit and operating income over revenue. Derived at serve time from SEC companyfacts. Pending review.",
+        "notes": [
+          "Rates, not dollar totals. A rate can turn while the dollar series is still rising."
+        ]
       }
     ]
   }

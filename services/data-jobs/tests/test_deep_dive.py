@@ -1686,3 +1686,129 @@ def test_nov17_pattern_cards_use_the_recorded_quarters():
     assert _kinds(palantir) == ["deceleration", "growth_streak"]
     assert _kinds(apple) == ["inflection"]
     assert apple["patterns"][0]["label"] == "Inflection to growth"
+
+
+def _ratio_catalog() -> dict:
+    """Any ticker can declare margin rates. The symbol here is a fixture, not a catalog file."""
+    return {
+        "ticker": "EX",
+        "metrics": [],
+        "deep_dive": {
+            "sections": [
+                {
+                    "id": "dollars",
+                    "title": "Gross profit",
+                    "archetype": "growth_margin",
+                    "metrics": ["gross_profit"],
+                },
+                {
+                    "id": "rates",
+                    "title": "Margin rates",
+                    "archetype": "growth_margin",
+                    "hide_when_empty": True,
+                    "metrics": ["gross_margin", "operating_margin"],
+                },
+            ],
+            "derived": [
+                {
+                    "metric_id": "gross_margin",
+                    "op": "ratio",
+                    "numerator": "gross_profit",
+                    "denominator": "revenue_gaap",
+                    "unit": "ratio",
+                    "label": "Gross margin",
+                },
+                {
+                    "metric_id": "operating_margin",
+                    "op": "ratio",
+                    "numerator": "operating_income",
+                    "denominator": "revenue_gaap",
+                    "unit": "ratio",
+                    "label": "Operating margin",
+                },
+            ],
+        },
+    }
+
+
+def test_margin_rate_section_flags_a_dip_the_dollar_series_misses():
+    """Gross profit can keep rising while the margin turns. The rate card is the one that says so."""
+    periods = ["2025Q1", "2025Q2", "2025Q3", "2025Q4", "2026Q1", "2026Q2", "2026Q3"]
+    rows = (
+        _metric_rows("revenue_gaap", list(zip(periods, [100, 100, 100, 100, 100, 100, 110], strict=True)))
+        + _metric_rows("gross_profit", list(zip(periods, [40, 42, 44, 46, 48, 50, 52], strict=True)))
+        + _metric_rows("operating_income", list(zip(periods, [10, 12, 14, 16, 18, 20, 30], strict=True)))
+    )
+    empty = dd.assemble_deep_dive(_ratio_catalog(), [])
+    assert "rates" not in [section["id"] for section in empty["sections"]]
+    document = dd.assemble_deep_dive(_ratio_catalog(), rows, generated_at="2026-12-08T00:00:00Z")
+    dollars = next(section for section in document["sections"] if section["id"] == "dollars")
+    gross = dollars["panels"][0]["kpis"][0]
+    rates = next(section for section in document["sections"] if section["id"] == "rates")
+    by_id = {panel["kpis"][0]["metric_id"]: panel["kpis"][0] for panel in rates["panels"]}
+    margin = by_id["gross_margin"]
+    operating = by_id["operating_margin"]
+    assert "growth_streak" in _kinds(gross)
+    assert "inflection" not in _kinds(gross)
+    assert round(margin["value"], 4) == round(52 / 110, 4)
+    assert margin["qoq"] < 0
+    assert "inflection" in _kinds(margin)
+    turned = next(item for item in margin["patterns"] if item["kind"] == "inflection")
+    assert "decline" in turned["label"].lower()
+    assert margin.get("forecast") is not True
+    assert all(item["forecast"] is False and "not a forecast" in item["note"].lower() for item in margin["patterns"])
+    assert round(operating["value"], 4) == round(30 / 110, 4)
+    assert operating["qoq"] > 0
+    for tile in (gross, margin, operating):
+        assert tile["approved"] is False
+        assert tile["approval_state"] == "proposed"
+    assert rates["panels"][0]["kind"] == "headline-card"
+    assert rates["panels"][0]["table"]["rows"]
+    source = Path(dd.__file__).read_text()
+    source += Path(dd.__file__).resolve().parent.joinpath("pattern_recognition.py").read_text()
+    assert "MRVL" not in source
+
+
+def test_mrvl_catalog_margin_rates_use_the_recorded_quarter():
+    """Recorded companyfacts quarters for the 31 Oct 2026 report. No network. Nothing is approved."""
+    catalog = ir.load_catalog("MRVL")
+    assert ir.validate_catalog(catalog) == []
+    assert all(item["status"] == "proposed" and item.get("approved_by") in (None, "") for item in catalog["metrics"])
+    derived = {item["metric_id"]: item for item in catalog["deep_dive"]["derived"]}
+    assert derived["gross_margin"]["numerator"] == "gross_profit"
+    assert derived["gross_margin"]["denominator"] == "revenue_gaap"
+    assert derived["operating_margin"]["numerator"] == "operating_income"
+    assert derived["operating_margin"]["denominator"] == "revenue_gaap"
+    assert derived["gross_margin"]["op"] == "ratio" and derived["operating_margin"]["op"] == "ratio"
+    section = next(item for item in catalog["deep_dive"]["sections"] if item["id"] == "margins")
+    assert section["archetype"] == "growth_margin"
+    assert _section_metric_ids(section) == ["gross_margin", "operating_margin"]
+    assert section.get("hide_when_empty") is True
+    periods = ["2026Q1", "2026Q2", "2026Q3", "2026Q4", "2027Q1", "2027Q2", "2027Q3"]
+    revenue = [1_895_300_000, 2_006_100_000, 2_074_500_000, 2_218_700_000, 2_417_800_000, 2_739_300_000, 3_155_200_000]
+    gross = [952_400_000, 1_010_600_000, 1_069_800_000, 1_147_900_000, 1_260_800_000, 1_455_600_000, 1_667_300_000]
+    operating = [270_600_000, 290_100_000, 357_800_000, 404_400_000, 339_400_000, 459_700_000, 643_900_000]
+    rows = (
+        _metric_rows("revenue_gaap", list(zip(periods, revenue, strict=True)))
+        + _metric_rows("gross_profit", list(zip(periods, gross, strict=True)))
+        + _metric_rows("operating_income", list(zip(periods, operating, strict=True)))
+    )
+    document = dd.assemble_deep_dive(catalog, rows, generated_at="2026-12-08T00:00:00Z")
+    rates = next(section for section in document["sections"] if section["id"] == "margins")
+    tiles = {panel["kpis"][0]["metric_id"]: panel["kpis"][0] for panel in rates["panels"]}
+    assert round(tiles["gross_margin"]["value"], 4) == 0.5284
+    assert tiles["gross_margin"]["qoq"] < 0
+    assert tiles["gross_margin"]["yoy"] > 0
+    assert "inflection" in _kinds(tiles["gross_margin"])
+    assert round(tiles["operating_margin"]["value"], 4) == 0.2041
+    assert tiles["operating_margin"]["qoq"] > 0
+    dollars = next(section for section in document["sections"] if section["id"] == "gross-profit-net-income")
+    gross_tile = next(
+        panel["kpis"][0] for panel in dollars["panels"] if panel["kpis"][0]["metric_id"] == "gross_profit"
+    )
+    assert "growth_streak" in _kinds(gross_tile)
+    assert "acceleration" not in _kinds(gross_tile)
+    assert "inflection" not in _kinds(gross_tile)
+    for tile in (*tiles.values(), gross_tile):
+        assert tile["approved"] is False and tile["approval_state"] == "proposed"
+        assert all(item["forecast"] is False for item in tile["patterns"])
