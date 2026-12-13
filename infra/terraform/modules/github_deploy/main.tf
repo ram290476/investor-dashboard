@@ -235,6 +235,9 @@ data "aws_iam_policy_document" "iam_for_stack" {
 
   # Hand project roles only to the services this stack configures. iam:PassRole has no boundary
   # condition key, but every role CI can create or edit carries the boundary (above).
+  # rolesanywhere.amazonaws.com is intentionally absent. Adding it is an administrator
+  # apply (NoSelfModification). Do that before enable_hybrido_lake_write, or the
+  # Roles Anywhere profile cannot be created. Do not add it in a normal deploy.
   statement {
     sid       = "PassProjectRoles"
     actions   = ["iam:PassRole"]

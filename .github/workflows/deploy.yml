@@ -279,7 +279,12 @@ jobs:
       # collects the watchlist immediately so new segment catalogs are not empty
       # until the next Monday. Extract and serve run on the returned payload.
       # Deep-dive collect then refreshes the keyless series and serve publishes again.
+      # SKIP_HYBRIDO_DEPLOY_JOB_INVOKE is unset in this file. Set that GitHub Actions
+      # variable to the string true only after Hybrido owns collect, extract, deep-dive,
+      # and serve. Until then this step still invokes those Lambdas, including extract,
+      # which writes curated/company_metrics/.
       - name: Backfill company metrics and deep dive
+        if: vars.SKIP_HYBRIDO_DEPLOY_JOB_INVOKE != 'true'
         working-directory: infra/terraform
         run: |
           set -euo pipefail
