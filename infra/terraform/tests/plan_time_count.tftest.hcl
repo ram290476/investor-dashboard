@@ -93,6 +93,34 @@ run "plan_with_every_alert_path_on" {
   variables {
     enable_cloudfront_alarms = true
   }
+
+  # Issue #345: the monthly cost cap is $15. Alert thresholds stay 80% actual
+  # and 100% forecast. This run does not set monthly_budget_usd, so the assert
+  # checks the variable default as planned on aws_budgets_budget.monthly.
+  assert {
+    condition = (
+      var.monthly_budget_usd == 15
+      && module.observability.monthly_budget.limit_amount == "15"
+      && module.observability.monthly_budget.limit_unit == "USD"
+      && module.observability.monthly_budget.time_unit == "MONTHLY"
+      && length(module.observability.monthly_budget.notifications) == 2
+      && length([
+        for note in module.observability.monthly_budget.notifications : note
+        if note.comparison_operator == "GREATER_THAN"
+        && note.threshold_type == "PERCENTAGE"
+        && note.notification_type == "ACTUAL"
+        && note.threshold == 80
+      ]) == 1
+      && length([
+        for note in module.observability.monthly_budget.notifications : note
+        if note.comparison_operator == "GREATER_THAN"
+        && note.threshold_type == "PERCENTAGE"
+        && note.notification_type == "FORECASTED"
+        && note.threshold == 100
+      ]) == 1
+    )
+    error_message = "Monthly budget must be 15 USD with email at 80% actual and 100% forecast."
+  }
 }
 
 run "plan_with_optional_alert_paths_off" {
