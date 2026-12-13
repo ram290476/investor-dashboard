@@ -231,6 +231,38 @@ run "security_hub_fixes" {
     )
     error_message = "The default VPC lookup and aws_default_security_group must not be declared; the default VPC was deleted."
   }
+
+  # #354: suspend the detector in place. enable is a variable defaulting to false.
+  # count on the detector would destroy it.
+  assert {
+    condition = length(regexall(
+      "variable \"enable_guardduty\" \\{[^}]*default\\s+=\\s+false",
+      file("${path.module}/variables.tf"),
+    )) == 1
+    error_message = "enable_guardduty must default to false."
+  }
+
+  assert {
+    condition = strcontains(
+      file("${path.module}/main.tf"),
+      "enable_guardduty          = var.enable_guardduty",
+    )
+    error_message = "The root module must pass enable_guardduty into security_services."
+  }
+
+  assert {
+    condition = (
+      length(regexall(
+        "resource \"aws_guardduty_detector\" \"this\" \\{[^}]*enable\\s+=\\s+var\\.enable_guardduty",
+        file("${path.module}/modules/security_services/main.tf"),
+      )) == 1
+      && length(regexall(
+        "resource \"aws_guardduty_detector\" \"this\" \\{[^}]*count\\s*=",
+        file("${path.module}/modules/security_services/main.tf"),
+      )) == 0
+    )
+    error_message = "The GuardDuty detector must set enable = var.enable_guardduty and must not use count."
+  }
 }
 
 # A fresh stack plans with an empty jobs image. The lifecycle policy and these

@@ -57,9 +57,10 @@ module "audit_logging" {
   object_lock_mode = var.audit_object_lock_mode
 }
 
-# GuardDuty detector with paid features disabled and the malware plan removed, Security Hub
-# without the NIST 800-53 standard, Inspector for ECR only, Access Analyzer, account guardrails
-# (CA-7, RA-5, SI-4, AC-6, CM-6). Accepted risk, refs #337.
+# GuardDuty detector suspended in place (enable_guardduty, default false, #354), paid
+# features disabled and the malware plan removed, Security Hub without the NIST 800-53
+# standard, Inspector for ECR only, Access Analyzer, account guardrails
+# (CA-7, RA-5, SI-4, AC-6, CM-6). Accepted risk, refs #337 and #354.
 module "security_services" {
   source = "./modules/security_services"
 
@@ -68,6 +69,7 @@ module "security_services" {
   name                      = local.name
   lake_bucket_name          = module.data_lake.lake_bucket_name
   data_key_arn              = module.kms.data_key_arn
+  enable_guardduty          = var.enable_guardduty
   enable_malware_protection = var.enable_malware_protection
   config_recorder_status_id = module.audit_logging.config_recorder_status_id # Security Hub after Config
 }

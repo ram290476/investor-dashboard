@@ -352,12 +352,12 @@ An earlier estimate said meeting the FedRAMP Moderate technical controls (NIST S
 
 - Security Hub stays enabled. The NIST SP 800-53 Rev 5 standard is off.
 - Inspector scans ECR only. Lambda scanning is off.
-- GuardDuty keeps the detector. Lambda network logs, EBS malware protection, RDS login events, EKS audit logs, and the S3 malware protection plan are off. S3 data-event protection stays off.
+- The GuardDuty detector stays in Terraform and is suspended (`enable_guardduty` default false, issue #354). Lambda network logs, EBS malware protection, RDS login events, EKS audit logs, and the S3 malware protection plan are off. S3 data-event protection stays off. The `guardduty-findings` EventBridge rule stays.
 - The data lake and the us-west-2 bucket default to SSE-S3 (`AES256`). Cross-region replication is removed. Objects written before 2026-12-01 stay SSE-KMS under the primary data key. The us-west-2 replica of that key is pending deletion (deletes 2026-12-08). The audit key and the us-east-1 alerts key stay.
 
 What the stack still runs, relative to the base design:
 
-- **Security monitoring:** GuardDuty detector (foundational CloudTrail, DNS, and flow-log sources only), Security Hub without the NIST 800-53 standard, Inspector on ECR, AWS Config on a continuous recorder (issue #349; the Dec 1 daily setting used the wrong unit price), and CloudTrail management events plus write-only lake data events. CloudTrail Insights, GuardDuty S3 data events, Lambda network logs, EBS malware protection, RDS login events, EKS audit logs, and the malware plan are off.
+- **Security monitoring:** GuardDuty detector suspended in place (issue #354; CloudTrail, DNS, and flow-log analysis off while it is suspended), Security Hub without the NIST 800-53 standard, Inspector on ECR, AWS Config on a continuous recorder (issue #349; the Dec 1 daily setting used the wrong unit price), and CloudTrail management events plus write-only lake data events. CloudTrail Insights, GuardDuty S3 data events, Lambda network logs, EBS malware protection, RDS login events, EKS audit logs, and the malware plan are off. The GuardDuty findings EventBridge rule stays.
 
 - **Encryption keys:** the data key, the audit key, and a small us-east-1 key for the CloudFront alarm topic stay customer-managed and rotated yearly. The lake's default encryption is SSE-S3 (`AES256`), not that data key. There is no DR replica key. Audit records stay on the separate audit key (AU-9(4)). Pre-cut lake objects remain SSE-KMS under the data key.
 
@@ -387,13 +387,13 @@ Every signal carries the same run_id and source_id, so one job run can be follow
 | External check | Synthetics canary every 15 min fetches health.json through CloudFront: HTTP 200, data under 90 min old in market hours, no stale P1 source | CloudWatch Synthetics | Artifacts 31 days |
 | API audit trail | All management events, lake object writes (not reads), Lambda invocations; integrity-validated log files. CloudTrail Insights is off | CloudTrail → Object-Locked S3 | 30 months (Standard 90 days, then Glacier) |
 | Configuration history | Every resource change, continuously | AWS Config → config bucket (versioned, KMS, delete-deny; no Object Lock, which Config does not support) | 30 months |
-| Threats and vulnerabilities | GuardDuty findings from the foundational detector (malware plan off; Lambda network logs, EBS, RDS, and EKS features off), Inspector CVEs on ECR images, Security Hub findings with the NIST 800-53 standard off | Security Hub | 90 days of findings |
+| Threats and vulnerabilities | GuardDuty detector suspended (issue #354; stored findings remain; malware plan off; Lambda network logs, EBS, RDS, and EKS features off), Inspector CVEs on ECR images, Security Hub findings with the NIST 800-53 standard off | Security Hub | 90 days of findings |
 
 Alarms and EventBridge rules publish to two SNS topics: **ops** for reliability and **security** for incident response. `invdash-alert-notifier` subscribes to both, and to the CloudFront topic in us-east-1, and is the only publisher to the inboxes.
 
-- **Ops (8–11 CloudWatch alarms):** Lambda errors, throttles, dead-letter queue not empty, failed runs, stale P1 source, quota headroom under 20%, freshness SLO burn, canary failing, availability SLO fast and slow burn, CloudFront 5xx (in us-east-1, with its own topic).
+- **Ops CloudWatch alarms:** Lambda errors, dead-letter queue not empty, failed runs, stale P1 source, freshness SLO burn, dashboard payload over 4 MiB, site API 5xx, prefs API serving-read and internal errors, and CloudFront 5xx (in us-east-1, with its own topic). Canary failing and the two availability burn alarms exist only when `health_url` is set. Lambda throttles, free-tier headroom, the two prefs-table throttle alarms, and five prefs API error alarms were removed (issue #354). The headroom metric still charts on the ops dashboard.
 
-- **Security (8 EventBridge rules, free):** GuardDuty findings rated medium or higher, high or critical Security Hub and Inspector findings, attempts to stop or weaken logging, monitoring or keys, S3 exposure changes, IAM changes, root or no-MFA sign-ins, and any API key change. IAM and global sign-in events arrive only in us-east-1, so two rules there forward them to the primary region's bus (no extra alerts: each event reaches one region).
+- **Security (8 EventBridge rules, free):** GuardDuty findings rated medium or higher (the rule stays while the detector is suspended, issue #354), high or critical Security Hub and Inspector findings, attempts to stop or weaken logging, monitoring or keys, S3 exposure changes, IAM changes, root or no-MFA sign-ins, and any API key change. IAM and global sign-in events arrive only in us-east-1, so two rules there forward them to the primary region's bus (each event reaches one region).
 
 - **AWS Health events** go to the ops topic.
 
@@ -497,7 +497,7 @@ Compensating controls:
 
 - **Least privilege:** each job role can write only its own lake prefix and read only the keys it uses.
 
-- **Network monitoring:** the GuardDuty detector stays on for its foundational sources. Lambda network logs are off (accepted risk, refs #337), so they do not cover functions outside a VPC. The host allowlist is what limits where jobs connect.
+- **Network monitoring:** the GuardDuty detector is suspended (issue #354), so CloudTrail, DNS, and VPC flow analysis from GuardDuty is off. Lambda network logs stay off (accepted risk, refs #337). The host allowlist is what limits where jobs connect.
 
 - **Code checks:** Inspector scans the container image in ECR only. Lambda scanning is off (accepted risk, refs #337). pip-audit and Checkov run in CI.
 
@@ -543,19 +543,19 @@ The table maps each relevant Moderate control to how it is met and where it is b
 | AU-6 | Review and analysis | Security Hub, saved Logs Insights queries, weekly review. CloudTrail Insights is off | security_services, audit_logging, observability |
 | AU-9, AU-9(4) | Protect audit records | Object Lock (CloudTrail); versioning and deny-delete/deny-unversion policy (Config); separate audit key; log-file validation | audit_logging, kms |
 | AU-11 | Retention | 400 days in CloudWatch; 30 months in S3 | audit_logging, observability |
-| CA-7 | Continuous monitoring | Security Hub account with the NIST SP 800-53 Rev 5 standard off (accepted risk, refs #337); GuardDuty detector; Inspector on ECR; AWS Config continuous recording (issue #349) | security_services |
+| CA-7 | Continuous monitoring | Security Hub account with the NIST SP 800-53 Rev 5 standard off (accepted risk, refs #337); GuardDuty detector suspended in place (issue #354); Inspector on ECR; AWS Config continuous recording (issue #349) | security_services |
 | CM-2, CM-3, CM-6 | Baseline, change control, settings | Terraform; pull request + CI + approval gate; Checkov policy scan | all modules, ci.yml |
 | CM-8 | Component inventory | AWS Config continuous recording | audit_logging |
 | CP-2, CP-4 | Contingency plan and testing | SLOs, recovery table, quarterly game days, yearly regional drill | observability, this doc |
 | CP-6, CP-9, CP-10 | Alternate storage, backup, recovery | Versioning in us-west-1; SSE-S3 (`AES256`); no cross-region replication (accepted risk, refs #337). The us-west-2 bucket keeps older copies only. Immutable images | data_lake, kms |
 | IA-2(1), IA-2(2) | MFA | IAM Identity Center MFA for AWS; Cognito dashboard MFA currently off (password-only; Plus threat protection on) | account setup, app |
 | IA-5 | Authenticator management | No long-lived CI keys (OIDC); API keys in SSM with the data key, rotated every 90–365 days with daily reminders; IAM password policy | ci.yml, security_services, api_keys |
-| IR-4, IR-5, IR-6 | Incident handling and reporting | GuardDuty + EventBridge → security email; review template | alerting, security_services |
+| IR-4, IR-5, IR-6 | Incident handling and reporting | GuardDuty findings rule stays wired to security email; the detector is suspended (issue #354) so it emits no new findings until resumed; review template | alerting, security_services |
 | RA-5, SI-2 | Vulnerability scanning, flaw fixes | Inspector on the container image (ECR) only; Lambda scanning off (accepted risk, refs #337); pip-audit and Checkov in CI | security_services, ci.yml |
 | SC-8 | Encryption in transit | TLS 1.2+ enforced on S3, SQS, SNS; CloudFront TLS 1.2 policy | data_lake, alerting, app |
 | SC-12, SC-13, SC-28 | Keys, FIPS crypto, encryption at rest | Customer-managed KMS keys rotated yearly; FIPS endpoints for app calls | kms, outputs |
 | SI-3 | Malicious code protection | Not met for lake objects. The GuardDuty malware plan is removed (accepted risk, refs #337). `raw/company_ir/` and `raw/fund_filings/` are not scanned | security_services |
-| SI-4 | System monitoring | GuardDuty, alarms, external canary, AWS Health events | security_services, observability, alerting |
+| SI-4 | System monitoring | Alarms, external canary, AWS Health events. The GuardDuty detector is suspended (issue #354); its findings rule remains | security_services, observability, alerting |
 | SI-7 | Integrity | CloudTrail digest validation; immutable image tags | audit_logging, data_lake |
 | SI-11 | Error handling | Dead-letter queue; errors logged by type without secrets | data_lake, app |
 
@@ -567,7 +567,7 @@ AWS list prices, us-east-1, checked 3 Oct 2026 · usage estimated from the data 
 
 The chart uses us-east-1 prices. In us-west-1 only S3 costs more (cents at this size); the us-east-1 alerts key adds \$1, giving \$22–36. The separate AWS Config bucket adds well under \$0.10 a month (a few MB of history a month at \$0.026/GB, with a bucket key keeping KMS requests negligible).
 
-Security Hub and Config costs scale with how often resources change, so batching deploys keeps them near the low end. The December 2026 cuts (accepted risk, refs #337) turn the NIST standard off, leave Inspector on ECR only, disable the GuardDuty add-ons, and remove the malware plan. The same cut set Config to daily recording and estimated about −\$3 to −\$4 a month. That used the continuous price (\$0.003 per configuration item) for a periodic item, which the Config pricing example lists at \$0.012. Daily is cheaper only when one resource changes 4 or more times in a day. Issue #349 sets the recorder back to continuous. The resource scope is unchanged. Malware Protection for S3, if the plan were recreated, is \$0.09/GB scanned plus \$0.215 per 1,000 objects evaluated after a small free tier; nothing in the lake is scanned while the plan stays removed. The hourly canary default saves about \$2.50 versus a 15-minute canary. The \$40 budget alert gives headroom above the high estimate.
+Security Hub and Config costs scale with how often resources change, so batching deploys keeps them near the low end. The December 2026 cuts (accepted risk, refs #337) turn the NIST standard off, leave Inspector on ECR only, disable the GuardDuty add-ons, and remove the malware plan. Issue #354 suspends the GuardDuty detector in place so a later deploy leaves it suspended. The same cut set Config to daily recording and estimated about −\$3 to −\$4 a month. That used the continuous price (\$0.003 per configuration item) for a periodic item, which the Config pricing example lists at \$0.012. Daily is cheaper only when one resource changes 4 or more times in a day. Issue #349 sets the recorder back to continuous. The resource scope is unchanged. Malware Protection for S3, if the plan were recreated, is \$0.09/GB scanned plus \$0.215 per 1,000 objects evaluated after a small free tier; nothing in the lake is scanned while the plan stays removed. The hourly canary default saves about \$2.50 versus a 15-minute canary. The \$40 budget alert gives headroom above the high estimate.
 
 Price sources: [GuardDuty](https://aws.amazon.com/guardduty/pricing/), [Security Hub CSPM](https://aws.amazon.com/security-hub/cspm/pricing/), [Config](https://aws.amazon.com/config/pricing/), [Inspector](https://aws.amazon.com/inspector/pricing/), [KMS](https://aws.amazon.com/kms/pricing/), [CloudTrail](https://aws.amazon.com/cloudtrail/pricing/), [Synthetics](https://aws.amazon.com/blogs/aws/new-use-cloudwatch-synthetics-to-monitor-sites-api-endpoints-web-workflows-and-more/), [X-Ray](https://lumigo.io/learn/what-is-aws-x-ray/), [EventBridge](https://aws.amazon.com/eventbridge/pricing/), [Cognito](https://aws.amazon.com/cognito/pricing/).
 
@@ -580,7 +580,7 @@ The starter (investor-dashboard-infra.zip, AWS provider 6.x) deploys everything 
 | kms | Data key (multi-Region primary; the us-west-2 replica key is removed, refs #337) and a separate audit key, rotated yearly |
 | data_lake | Lake bucket with versioning, SSE-S3 (`AES256`) and TLS-only access; cross-region replication removed (refs #337). The us-west-2 bucket remains, also `AES256`, holding copies already written. Job dead-letter queue; ECR repo with immutable tags |
 | audit_logging | CloudTrail with write-only lake data events and validation into an Object-Locked audit bucket (Insights off; Glacier after 90 days); AWS Config into its own versioned config bucket |
-| security_services | GuardDuty detector with paid features and the malware plan off (accepted risk, refs #337); Security Hub with the NIST 800-53 Rev 5 standard off; Inspector for ECR only; Access Analyzer; account guardrails |
+| security_services | GuardDuty detector suspended in place (`enable_guardduty` default false, issue #354) with paid features and the malware plan off (accepted risk, refs #337); Security Hub with the NIST 800-53 Rev 5 standard off; Inspector for ECR only; Access Analyzer; account guardrails |
 | alerting | Encrypted ops and security topics; 9 EventBridge rules, including API key changes; per-issue email and optional SMS caps on fixed Pacific clock windows |
 | us_east_1 | CloudFront 5xx alarm with its own encrypted topic and key; forwarding of IAM and root sign-in events to the primary region |
 | observability | Log groups, saved queries, alarms with SLO burn rates, 2 dashboards, canary, \$40 budget |

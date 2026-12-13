@@ -112,7 +112,9 @@ def test_guardduty_addons_are_disabled_in_place_and_the_dollar_claim_is_gone():
         assert feature in disabled
     assert 'status      = "DISABLED"' in disabled
     detector = _resource(security, 'resource "aws_guardduty_detector" "this"')
-    assert re.search(r"enable\s*=\s*true", detector)
+    assert re.search(r"enable\s*=\s*var\.enable_guardduty", detector)
+    assert not re.search(r"(?m)^\s*count\s*=", detector)
+    assert "resource \"aws_guardduty_detector\" \"this\"" in security
     # The plan is forgotten, not destroyed. Prefixes stay on the unused IAM role (no IAM change in #337).
     assert 'resource "aws_guardduty_malware_protection_plan"' not in security
     plan = _removed_block(security, "aws_guardduty_malware_protection_plan.raw")
@@ -133,6 +135,13 @@ def test_guardduty_addons_are_disabled_in_place_and_the_dollar_claim_is_gone():
     assert 'resource "aws_kms_key" "audit"' in kms
 
     variables = (ROOT / "variables.tf").read_text()
+    guardduty_var = variables.split('variable "enable_guardduty"', 1)[1].split("\nvariable ", 1)[0]
+    assert re.search(r"default\s*=\s*false", guardduty_var)
+    root = (ROOT / "main.tf").read_text()
+    assert re.search(r"enable_guardduty\s*=\s*var\.enable_guardduty", root)
+    alerting = (ROOT / "modules" / "alerting" / "main.tf").read_text()
+    assert "guardduty-findings" in alerting
+    assert 'source        = ["aws.guardduty"]' in alerting
     readme = (ROOT / "README.md").read_text()
     assert "$0.09" in variables and "0.215" in variables
     # The flat "~$1/month" malware claim stays gone. The canary variable may say the
