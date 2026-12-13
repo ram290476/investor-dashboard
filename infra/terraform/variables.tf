@@ -788,6 +788,76 @@ variable "hybrido_collector_schedules" {
   }
 }
 
+variable "disable_hybrido_json_job_schedules" {
+  description = "When true, EventBridge Scheduler schedules for the JSON jobs (q2-company-ir-collect, deep-dive-collect, fund-profile, dashboard-build) are DISABLED in place. Event-only q2-company-ir-serve and status-feed have no schedule. Default false. Does not disable the 16 Parquet collectors and does not remove Lambdas or rules."
+  type        = bool
+  default     = false
+}
+
+variable "hybrido_json_job_schedules" {
+  description = "Job keys whose schedules disable in place when disable_hybrido_json_job_schedules is true. Must not overlap hybrido_collector_schedules."
+  type        = set(string)
+  default = [
+    "q2-company-ir-collect",
+    "deep-dive-collect",
+    "fund-profile",
+    "dashboard-build",
+  ]
+
+  validation {
+    condition     = length(setintersection(var.hybrido_json_job_schedules, var.hybrido_collector_schedules)) == 0
+    error_message = "hybrido_json_job_schedules must not overlap hybrido_collector_schedules."
+  }
+
+  validation {
+    condition     = alltrue([for name in var.hybrido_json_job_schedules : contains(keys(var.jobs), name)])
+    error_message = "hybrido_json_job_schedules must be a subset of var.jobs."
+  }
+}
+
+variable "disable_hybrido_job_event_rules" {
+  description = "When true, EventBridge rules for TickerAdded and Job Finished chains are DISABLED in place. The rules, Lambdas, and log groups stay. Default false. Turn this on only after local_collect --follow is running, or backfill, trend-metrics, extract, dashboard-build, status-feed, and serve stop."
+  type        = bool
+  default     = false
+}
+
+variable "disable_hybrido_release_one_offs" {
+  description = "When true, the release-day Lambda stops creating one-off Scheduler at() schedules. Schedules already created are not deleted. Default false leaves release-day's environment unchanged."
+  type        = bool
+  default     = false
+}
+
+variable "enable_hybrido_lake_write" {
+  description = "When true, manage the Hybrido upload role, its additive write policy, and the Roles Anywhere profile. Default false creates nothing. Import the existing role before setting this, and set hybrido_trust_anchor_arn. An administrator must allow iam:PassRole to rolesanywhere.amazonaws.com first."
+  type        = bool
+  default     = false
+}
+
+variable "hybrido_trust_anchor_arn" {
+  description = "Roles Anywhere trust anchor ARN. Required only when enable_hybrido_lake_write is true. The role trust is pinned to this ARN."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = (
+      !var.enable_hybrido_lake_write ||
+      can(regex("^arn:[a-z0-9-]+:rolesanywhere:[a-z0-9-]+:[0-9]{12}:trust-anchor/[A-Za-z0-9-]+$", var.hybrido_trust_anchor_arn))
+    )
+    error_message = "Set hybrido_trust_anchor_arn to the Roles Anywhere trust anchor ARN before enable_hybrido_lake_write."
+  }
+}
+
+variable "hybrido_certificate_cn" {
+  description = "Certificate common name allowed to assume the Hybrido upload role."
+  type        = string
+  default     = "invdash-hybrido-parquet-sync"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", var.hybrido_certificate_cn))
+    error_message = "hybrido_certificate_cn must be a single certificate common name."
+  }
+}
+
 variable "enable_github_deploy" {
   description = "Create the GitHub OIDC provider and the invdash-terraform-deploy role used by .github/workflows/deploy.yml."
   type        = bool

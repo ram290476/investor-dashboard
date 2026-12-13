@@ -231,19 +231,25 @@ module "jobs" {
       schedule = var.backfill_resume_schedule
     }) : job
   }
-  lake_bucket_name               = module.data_lake.lake_bucket_name
-  lake_bucket_arn                = module.data_lake.lake_bucket_arn
-  data_key_arn                   = module.kms.data_key_arn
-  audit_key_arn                  = module.kms.audit_key_arn
-  dlq_arn                        = module.data_lake.dlq_arn
-  prefs_table_name               = module.user_prefs.table_name
-  prefs_collector_policy_arn     = module.user_prefs.collector_read_policy_arn
-  prefs_event_source             = module.user_prefs.event_source
-  api_key_path                   = module.api_keys.key_path
-  log_retention_days             = var.log_retention_days
-  reserved_concurrency           = var.lambda_reserved_concurrency
-  disable_collector_schedules    = var.disable_hybrido_collector_schedules
-  collector_schedules_to_disable = var.hybrido_collector_schedules
+  lake_bucket_name           = module.data_lake.lake_bucket_name
+  lake_bucket_arn            = module.data_lake.lake_bucket_arn
+  data_key_arn               = module.kms.data_key_arn
+  audit_key_arn              = module.kms.audit_key_arn
+  dlq_arn                    = module.data_lake.dlq_arn
+  prefs_table_name           = module.user_prefs.table_name
+  prefs_collector_policy_arn = module.user_prefs.collector_read_policy_arn
+  prefs_event_source         = module.user_prefs.event_source
+  api_key_path               = module.api_keys.key_path
+  log_retention_days         = var.log_retention_days
+  reserved_concurrency       = var.lambda_reserved_concurrency
+  # Each flag contributes only its own job keys. A true Parquet flag does not disable JSON jobs.
+  disable_collector_schedules = var.disable_hybrido_collector_schedules || var.disable_hybrido_json_job_schedules
+  collector_schedules_to_disable = setunion(
+    var.disable_hybrido_collector_schedules ? var.hybrido_collector_schedules : toset([]),
+    var.disable_hybrido_json_job_schedules ? var.hybrido_json_job_schedules : toset([]),
+  )
+  disable_job_event_rules  = var.disable_hybrido_job_event_rules
+  disable_release_one_offs = var.disable_hybrido_release_one_offs
 
   base_environment = {
     POWERTOOLS_SERVICE_NAME      = var.project
@@ -263,6 +269,19 @@ module "jobs" {
     BACKFILL_BATCH_DAYS  = tostring(var.backfill_batch_days)
     BACKFILL_MAX_BATCHES = tostring(var.backfill_max_batches)
   }
+}
+
+# Hybrido upload role and Roles Anywhere profile. count 0 until enable_hybrido_lake_write.
+# Merging with the default does not create or change the CLI-created role.
+module "hybrido_lake_write" {
+  count  = var.enable_hybrido_lake_write ? 1 : 0
+  source = "./modules/hybrido_lake_write"
+
+  name                     = local.name
+  permissions_boundary_arn = module.workload_boundary.arn
+  lake_bucket_arn          = module.data_lake.lake_bucket_arn
+  trust_anchor_arn         = var.hybrido_trust_anchor_arn
+  certificate_cn           = var.hybrido_certificate_cn
 }
 
 # GitHub Actions deploy role via OIDC, limited to this repository's production environment
