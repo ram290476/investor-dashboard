@@ -42,11 +42,13 @@ JOBS: dict[str, tuple[str, str | None, str, str | None]] = {
     "SHORT": ("Short interest", "30 18 * * 1-5", "nyse", None),
     "OPTIONS": ("Options put/call and IV", "50 16 * * 1-5", "nyse", None),
     "TREND": ("Trend metrics", None, "nyse", "After market close and release day"),
-    "BACKFILL": ("Ticker history backfill", None, "nyse", "When a ticker is added"),
+    # rate(15 minutes) is not a croniter expression, so next_run stays empty and the
+    # row names the cadence. The run itself scans the watchlist for new symbols.
+    "BACKFILL": ("Ticker history backfill", None, "nyse", "Every 15 minutes"),
     "RECONCILE": ("Split & dividend adjustment", "15 19 * * 1-5", "nyse", None),
-    # Weekday 06:00 ET. Ticker-added runs are extra; the feed shows the daily cron.
+    # Weekday 06:00 ET. The feed shows the daily cron. A new ticker waits for that run.
     "SEC": ("SEC filings", "0 6 * * 1-5", "federal", None),
-    # Weekday 07:00 ET N-PORT fund holdings (#223), plus ticker-added runs.
+    # Weekday 07:00 ET N-PORT fund holdings (#223). The run covers the watchlist.
     "FUND": ("Fund holdings (SEC N-PORT)", "0 7 * * 1-5", "federal", None),
     # Weekly Monday 08:00 ET, best-effort Yahoo fund summaries (#223).
     "FUNDPROFILE": ("Fund summaries (Yahoo)", "0 8 * * 1", "nyse", None),

@@ -451,10 +451,14 @@ cat /tmp/backfill-result.json
 
 Replace `invdash` with the Terraform `project` value. The first run requests the newest available
 window, then works backward. It is safe to invoke again: active tickers keep their current
-cursor, and a completed ticker is not requeued by duplicate events. A TickerAdded event starts
-history for a new user ticker automatically; ETF proxies are not user tickers, so if you change
-`INDEX_PROXIES`, invoke the backfill with the new symbols. The weekday `daily-prices` (D4) run
-collects the base tickers, user tickers and ETF proxies going forward.
+cursor, and a completed ticker is not requeued. A scheduled run (every 15 minutes) reads the
+watchlist, base tickers plus the capped prefs union, and queues any symbol that has no
+checkpoint yet. A new watchlist ticker therefore starts within 15 minutes. A full five-year
+load is about twenty 90-day batches, five per run, so about 60 to 90 minutes after it is
+queued when Yahoo is not rate-limiting. Index ETF proxies are not on that watchlist unless a
+user added them, so if you change `INDEX_PROXIES`, invoke the backfill with the new symbols.
+The weekday `daily-prices` (D4) run collects the base tickers, user tickers and ETF proxies
+going forward.
 
 Monitor progress and failures:
 
@@ -563,16 +567,16 @@ The default schedules are configured in `infra/terraform/variables.tf` and use
 | Job | Schedule / trigger | Notes |
 | --- | --- | --- |
 | `daily-prices` | Weekdays 16:45 ET | Alpaca daily bars for base, user and index ETF proxy tickers (raw, split- and fully adjusted closes for the last 7 days). Volume on that write is IEX (`volume_source=DS-02`). NYSE weekends/holidays are skipped. |
-| `q1-fundamentals` | Mondays 08:30 ET and `TickerAdded` | Resolves SEC CIKs for base tickers and all stored watchlist tickers, then publishes quarterly series. Q1 completion triggers dashboard/chart rebuilding. Non-filers and missing XBRL are explicit availability states. |
-| `short-interest` | Weekdays 18:30 ET | FINRA only publishes on settlement cadence. |
+| `q1-fundamentals` | Mondays 08:30 ET | Resolves SEC CIKs for base tickers and all stored watchlist tickers, then publishes quarterly series. A ticker added during the week waits for the next Monday. Q1 completion triggers dashboard/chart rebuilding. Non-filers and missing XBRL are explicit availability states. |
+| `short-interest` | Weekdays 18:30 ET | FINRA only publishes on settlement cadence. A new equity waits for this run, which still pulls full history when that symbol is not in `history_complete`. |
 | `options-daily` | Weekdays 16:50 ET | Enabled by default through `enable_options_daily`; uses the existing Alpaca indicative credentials. IV30 stays unavailable if the feed omits implied volatility. |
-| `backfill` | Every 15 minutes and on ticker-added events | Resumes only persisted incomplete work. |
+| `backfill` | Every 15 minutes | Queues watchlist symbols that have no checkpoint, then resumes persisted incomplete work. A new ticker starts on the next run, within 15 minutes. |
 | `price-reconcile` | Weekdays 19:15 ET | Checks Yahoo for new splits/dividends and rewrites a ticker's adjusted history when needed. Replaces the last 10 sessions' volume with Yahoo consolidated volume when that session is present (job ID `RECONCILE`). |
 | `macro-daily` | Weekdays 07:00 ET | FRED history/revisions, including the 11 constant-maturity Treasury tenors (`DGS1MO` through `DGS30`); federal holidays skipped. |
 | `release-day` | Weekdays 06:35 ET and release-morning one-offs | Bootstraps the calendar and stores release history. D4, RECONCILE and non-idle BACKFILL events rebuild ticker links without provider calls. |
 | `trend-metrics` | D1, D4, M1, RECONCILE and non-idle BACKFILL events | Publishes shared series metrics plus per-ticker correlation/effect history. |
 | `regulatory-feeds` | Weekdays 06:25–22:25 ET | Form 4 insider rows, with share counts, for every watchlist ticker (capped at 25), plus the existing regulatory event feeds. A later submissions copy does not erase stored share counts. |
-| `sec-filings` | Weekdays 06:00 ET and `TickerAdded` | EDGAR filing metadata for every watchlist ticker. A new ticker, and a few incomplete names each morning, get five years. Others stay incremental. `no_sec_filer` and `failed` are explicit. |
+| `sec-filings` | Weekdays 06:00 ET | EDGAR filing metadata for every watchlist ticker. A new ticker waits for the next weekday morning. That run five-year-backfills at most two incomplete names. Others stay incremental. `no_sec_filer` and `failed` are explicit. |
 | `dashboard-build` | Weekdays 07:45, 09:45, 11:45, 13:45, 15:45, 17:45, 19:45 and 21:45 ET, and only when a job event has marked the dashboard pending. Job Finished events inside 2 hours of the last publish do not publish | Publishes `serving/dashboard.json` and `serving/chart_data/<T>.json`, each with a gzip sibling, and records the dashboard document size. Recent filings come from `serving/filings/<T>.json`. The event rules remain; the handler drops the per-job burst. |
 | `status-feed` | Any job-finished event | Publishes `serving/status.json`. |
 | `kalshi-fomc` | Not scheduled | Collector and status-feed id `KALSHI` exist. Live fetches stay off until the Kalshi terms are accepted. No next run is advertised. |
@@ -884,8 +888,11 @@ Charges that are not covered by the capacity free tier:
   The implied policy path source is undecided, so `rates.policy_path` is not served. The Kalshi
   FOMC collector is implemented and not enabled: status-feed id `KALSHI` has no schedule until
   the terms are accepted.
-* The historical price loader does not backfill macro or news. Adding a ticker also triggers
-  Q1 to collect available SEC fundamental history, independently of price backfill.
+* The historical price loader does not backfill macro or news. A new watchlist ticker is
+  picked up on the next scheduled run: price history within 15 minutes, SEC filings at the
+  next weekday 06:00 ET (at most two incomplete five-year pulls that morning), fund filings
+  at the next weekday 07:00 ET, short interest at the next weekday 18:30 ET, and quarterly
+  fundamentals on Monday 08:30 ET. Saving a watchlist does not start those Parquet collectors.
 * Fundamentals infer fiscal quarters from the annual duration fact's end month, using the
   fiscal-year end year as the label. Changing fiscal calendars and 52/53-week years crossing
   month boundaries still require a reviewed fiscal-calendar mapping. Public float is a sparse,

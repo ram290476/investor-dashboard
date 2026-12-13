@@ -1,7 +1,11 @@
 """Resumable five-year Yahoo daily-price history load (DS-05).
 
-An initial or TickerAdded event seeds S3 state. Scheduled invocations then
-retrieve bounded batches from newest to oldest until every ticker is complete.
+A scheduled run reads the watchlist (base tickers plus the capped prefs union) and
+queues any symbol that has no checkpoint yet, then retrieves bounded batches from
+newest to oldest until every queued ticker is complete. An explicit tickers list,
+including the setup invoke, seeds only those symbols and does not scan. A completed
+ticker is not requeued. EventBridge no longer starts this job on TickerAdded.
+
 Each batch is upserted into the ticker's yearly partitions (lake.upsert_prices), so
 retrying a request replaces the same rows instead of creating duplicates, and never
 overwrites a daily_prices (DS-02) close for the same day.
@@ -16,6 +20,17 @@ STATE_KEY = "curated/prices_daily/_backfill/state.json"
 DEFAULT_YEARS = 5
 DEFAULT_BATCH_DAYS = 90
 DEFAULT_MAX_BATCHES = 5
+
+
+def symbols_absent_from_state(state: dict, symbols: list[str]) -> list[str]:
+    """Watchlist symbols with no checkpoint. In-progress and completed names stay put."""
+    existing = state.get("tickers") if isinstance(state.get("tickers"), dict) else {}
+    missing: list[str] = []
+    for raw in symbols:
+        ticker = str(raw).strip().upper()
+        if ticker and ticker not in existing and ticker not in missing:
+            missing.append(ticker)
+    return missing
 
 
 def tickers_from_event(event: dict) -> tuple[list[str], bool]:
@@ -172,6 +187,11 @@ def handler(event, context):  # pragma: no cover - thin AWS wrapper over collect
         tickers, force = tickers_from_event(event)
         if force:
             state = new_backfill_state([], today, years)
+        elif event.get("source") == "schedule":
+            from universe import watchlist_tickers
+
+            discovered = symbols_absent_from_state(state, watchlist_tickers())
+            tickers = list(dict.fromkeys([*tickers, *discovered]))
         _queue_requested_tickers(state, tickers, force, today)
         state["updated_at"] = datetime.now(UTC).isoformat(timespec="seconds")
         write_json(state, STATE_KEY, bucket, cache_seconds=0)
