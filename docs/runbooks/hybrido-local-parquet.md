@@ -35,15 +35,15 @@ Times are `America/New_York`, the same expressions as `var.jobs`.
 | regulatory-feeds | H3 | `cron(25 6-22 ? * MON-FRI *)` | |
 | gov-contracts | D5 | `cron(45 17 ? * MON-FRI *)` | |
 | macro-daily | D1 | `cron(0 7 ? * MON-FRI *)` | |
-| q1-fundamentals | Q1 | `cron(30 8 ? * MON *)` | ticker-added |
+| q1-fundamentals | Q1 | `cron(30 8 ? * MON *)` | |
 | q2-company-ir-extract | Q2X | none (event-only) | `job:Q2C?partial` |
-| short-interest | SHORT | `cron(30 18 ? * MON-FRI *)` | ticker-added |
+| short-interest | SHORT | `cron(30 18 ? * MON-FRI *)` | |
 | options-daily | OPTIONS | `cron(50 16 ? * MON-FRI *)` | |
-| backfill | BACKFILL | `rate(15 minutes)` | ticker-added |
+| backfill | BACKFILL | `rate(15 minutes)` | |
 | price-reconcile | RECONCILE | `cron(15 19 ? * MON-FRI *)` | |
 | release-day | M1 | `cron(35 6 ? * MON-FRI *)` | `job:BACKFILL?batches>0`, `job:D4`, `job:RECONCILE` |
-| sec-filings | SEC | `cron(0 6 ? * MON-FRI *)` | ticker-added |
-| fund-filings | FUND | `cron(0 7 ? * MON-FRI *)` | ticker-added |
+| sec-filings | SEC | `cron(0 6 ? * MON-FRI *)` | |
+| fund-filings | FUND | `cron(0 7 ? * MON-FRI *)` | |
 | trend-metrics | TREND | none (event-only) | `job:D4`, `job:M1`, `job:RECONCILE`, `job:D1`, `job:BACKFILL?batches>0` |
 
 Run `trend-metrics` after a local daily-prices, macro-daily, release-day, price-reconcile, or backfill that stored rows. It computes metrics for the whole watchlist.
@@ -135,7 +135,7 @@ PelFi's IRA routine keeps a read-only sync from S3 to Hybrido for `curated/macro
 
 ## Schedule flag
 
-`disable_hybrido_collector_schedules` defaults to **false**. True sets `state = DISABLED` on the Scheduler schedules for the migrated jobs that have a schedule. `for_each` is still `local.scheduled`, so Terraform updates the schedule in place. It does not destroy or replace the schedule, the Lambda, or the event rule. Event-only jobs (`trend-metrics`, `q2-company-ir-extract`) have no schedule resource. Event rules that target migrated jobs keep running, including ticker-added and the Q2C to extract rule.
+`disable_hybrido_collector_schedules` defaults to **false**. True sets `state = DISABLED` on the Scheduler schedules for the migrated jobs that have a schedule. `for_each` is still `local.scheduled`, so Terraform updates the schedule in place. It does not destroy or replace the schedule, the Lambda, or the event rule. Event-only jobs (`trend-metrics`, `q2-company-ir-extract`) have no schedule resource. Job-chain rules that target migrated jobs keep running, including Q2C to extract and the rules that start `trend-metrics` and `release-day`. The `ticker-added` rules for `q1-fundamentals`, `short-interest`, `backfill`, `sec-filings`, and `fund-filings` are removed: a watchlist save does not start them, and the next scheduled run picks up a new ticker. `q2-company-ir-collect` and `deep-dive-collect` stay on AWS and still have `ticker-added` rules.
 
 ## Freshness check after cutover
 

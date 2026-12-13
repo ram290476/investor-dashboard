@@ -168,9 +168,9 @@ test("history state reports loading until a new ticker has price history", () =>
 test("data refresh labels name the trigger and a first run that has not happened", () => {
   assert.deepEqual(nextRunLabel({ next_run: "2026-10-08T13:35:00Z", trigger: null }), { kind: "time" });
   assert.deepEqual(nextRunLabel({ next_run: "2026-10-08T13:35:00Z", trigger: "ignored" }), { kind: "time" });
-  assert.deepEqual(nextRunLabel({ next_run: null, trigger: "When a ticker is added" }), {
+  assert.deepEqual(nextRunLabel({ next_run: null, trigger: "Every 15 minutes" }), {
     kind: "event",
-    text: "When a ticker is added",
+    text: "Every 15 minutes",
   });
   assert.deepEqual(nextRunLabel({ next_run: null, trigger: null }), { kind: "none", text: "—" });
   assert.deepEqual(nextRunLabel({}), { kind: "none", text: "—" });
@@ -179,7 +179,7 @@ test("data refresh labels name the trigger and a first run that has not happened
   assert.equal(lastRunLabel({ status: "ok", last_run: "2026-10-07T20:45:00Z" }), null);
   assert.equal(lastRunLabel({ status: "partial", last_run: "2026-10-07T20:45:00Z" }), null);
   assert.equal(lastRunLabel({ status: "skipped", last_run: "2026-10-07T20:45:00Z" }), null);
-  assert.equal(JSON.stringify(nextRunLabel({ trigger: "When a ticker is added" })).includes("not scheduled"), false);
+  assert.equal(JSON.stringify(nextRunLabel({ trigger: "Every 15 minutes" })).includes("not scheduled"), false);
 });
 
 test("refresh summary counts ok jobs and flags partial or failed ones", () => {

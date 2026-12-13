@@ -556,10 +556,10 @@ def test_dashboard_build_can_read_rates_and_runs_with_more_memory():
     assert "job:BACKFILL?batches>0" not in dashboard["triggers"]
     assert "curated/macro_daily/source=fred/" in dashboard["read_prefixes"]
     assert "serving/rates/" in dashboard["read_prefixes"]
-    assert "ticker-added" in jobs["short-interest"]["triggers"]
+    assert "ticker-added" not in jobs["short-interest"]["triggers"]
     sec = jobs["sec-filings"]
     assert sec["handler"] == "sec_filings.handler"
-    assert "ticker-added" in sec["triggers"]
+    assert "ticker-added" not in sec["triggers"]
     assert "raw/sec_filings/" in sec["read_prefixes"]
     assert "curated/sec_filings/" in sec["read_prefixes"]
     assert "serving/filings/" in jobs["dashboard-build"]["read_prefixes"]
@@ -568,6 +568,23 @@ def test_dashboard_build_can_read_rates_and_runs_with_more_memory():
     sec_block = block[block.index("    sec-filings = {"):block.index("    status-feed = {")]
     for prefix in ("raw/sec_filings/", "curated/sec_filings/", "serving/filings/"):
         assert prefix in sec_block
+
+
+def test_parquet_collectors_are_not_started_by_a_watchlist_add():
+    jobs = parse_jobs(JOBS_TF.read_text())
+    for name in ("q1-fundamentals", "short-interest", "backfill", "sec-filings", "fund-filings"):
+        assert jobs[name]["triggers"] == [], name
+    assert jobs["q2-company-ir-collect"]["triggers"] == ["ticker-added", "job:H3"]
+    assert jobs["deep-dive-collect"]["triggers"] == ["ticker-added"]
+    assert jobs["q2-company-ir-extract"]["triggers"] == ["job:Q2C?partial"]
+    assert jobs["release-day"]["triggers"] == ["job:BACKFILL?batches>0", "job:D4", "job:RECONCILE"]
+    assert jobs["trend-metrics"]["triggers"] == [
+        "job:D4", "job:M1", "job:RECONCILE", "job:D1", "job:BACKFILL?batches>0",
+    ]
+    text = JOBS_TF.read_text()
+    backfill = text[text.index("    backfill = {"):text.index("    price-reconcile = {")]
+    assert 'schedule       = "rate(15 minutes)"' in backfill
+    assert "reads_prefs    = true" in backfill
 
 
 def test_every_handler_read_is_granted_by_that_jobs_read_prefixes():

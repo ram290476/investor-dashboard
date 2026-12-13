@@ -559,3 +559,15 @@ describe("account settings clicks keep scroll, focus and selection", { concurren
     assert.equal(panel.querySelector(".ffa-row.is-selected").dataset.ticker, "XOM");
   });
 });
+
+test("watchlist copy waits for the next scheduled price backfill", () => {
+  const { api } = mount();
+  api.open("tickers");
+  const panel = panelOf();
+  const hint = [...panel.querySelectorAll(".settings-hint")].map((node) => node._text).join("\n");
+  const foot = [...panel.querySelectorAll(".settings-foot")].map((node) => node._text).join("\n");
+  assert.match(hint, /within about 15 minutes/);
+  assert.doesNotMatch(hint, /automatically/);
+  assert.match(foot, /within about 15 minutes/);
+  assert.match(foot, /does not start a collector immediately/);
+});

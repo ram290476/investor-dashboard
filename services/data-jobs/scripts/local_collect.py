@@ -102,7 +102,7 @@ COLLECTORS: dict[str, Collector] = {
     ),
     "q1-fundamentals": Collector(
         "q1-fundamentals", "Q1", "fundamentals", "handler",
-        "cron(30 8 ? * MON *)", ("ticker-added",),
+        "cron(30 8 ? * MON *)", (),
         ("curated/fundamentals_quarterly/",),
         (),
         "Also writes serving/fundamentals_quarterly.json locally. That JSON is not in the upward sync.",
@@ -116,7 +116,7 @@ COLLECTORS: dict[str, Collector] = {
     ),
     "short-interest": Collector(
         "short-interest", "SHORT", "short_interest", "handler",
-        "cron(30 18 ? * MON-FRI *)", ("ticker-added",),
+        "cron(30 18 ? * MON-FRI *)", (),
         ("curated/short_interest/",),
         ("finra-client-id", "finra-client-secret"),
     ),
@@ -129,7 +129,7 @@ COLLECTORS: dict[str, Collector] = {
     ),
     "backfill": Collector(
         "backfill", "BACKFILL", "backfill", "handler",
-        "rate(15 minutes)", ("ticker-added",),
+        "rate(15 minutes)", (),
         ("curated/prices_daily/",),
         (),
         "Terraform overrides this with var.backfill_resume_schedule, whose default is the same rate.",
@@ -149,14 +149,14 @@ COLLECTORS: dict[str, Collector] = {
     ),
     "sec-filings": Collector(
         "sec-filings", "SEC", "sec_filings", "handler",
-        "cron(0 6 ? * MON-FRI *)", ("ticker-added",),
+        "cron(0 6 ? * MON-FRI *)", (),
         ("curated/sec_filings/",),
         (),
         "Needs SEC_USER_AGENT. Also writes serving/filings/<T>.json locally, which the upward sync does not upload.",
     ),
     "fund-filings": Collector(
         "fund-filings", "FUND", "fund_filings", "handler",
-        "cron(0 7 ? * MON-FRI *)", ("ticker-added",),
+        "cron(0 7 ? * MON-FRI *)", (),
         (
             "curated/fund_holdings/",
             "curated/manager_holdings/",
