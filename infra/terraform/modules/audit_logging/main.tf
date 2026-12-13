@@ -507,8 +507,13 @@ resource "aws_config_configuration_recorder" "this" {
     include_global_resource_types = true
   }
 
+  # CONTINUOUS, not DAILY (issue #349). A periodic configuration item is $0.012 and a
+  # continuous one is $0.003 (AWS Config pricing example, us-east-1). Daily is cheaper
+  # only when the same resource changes 4 or more times in one day. Deploys here do not.
+  # all_supported and include_global_resource_types stay set: the provider cannot exclude
+  # Lambda and still record global IAM types.
   recording_mode {
-    recording_frequency = "DAILY" # Issue #337 cost cut (2026-12-01)
+    recording_frequency = "CONTINUOUS"
   }
 
   depends_on = [aws_iam_service_linked_role.config]
@@ -545,6 +550,18 @@ output "config_recorder_status_id" {
 # read module outputs, not resources nested in a child module.
 output "config_recorder_name" {
   value = aws_config_configuration_recorder.this.name
+}
+
+output "config_recording_frequency" {
+  value = aws_config_configuration_recorder.this.recording_mode[0].recording_frequency
+}
+
+output "config_records_all_supported" {
+  value = aws_config_configuration_recorder.this.recording_group[0].all_supported
+}
+
+output "config_include_global_resource_types" {
+  value = aws_config_configuration_recorder.this.recording_group[0].include_global_resource_types
 }
 
 output "config_recorder_role_arn" {
