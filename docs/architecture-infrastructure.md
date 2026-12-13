@@ -264,7 +264,7 @@ This table is the base stack. With the FedRAMP Moderate controls the total is ab
 | CloudWatch alarms | 10 free, then \$0.10 each | 8 | 0.00 |
 | CloudWatch ops dashboard | 3 free, then \$3.00 each ([Vantage handbook](https://handbook.vantage.sh/aws/services/cloudwatch-pricing/)) | 1 | 0.00 |
 | SNS email alerts | 1,000 emails free, then \$2.00 per 100,000 ([FAQ](https://aws.amazon.com/sns/faqs)) | \<50 | 0.00 |
-| AWS Budgets alert | Budget alerts free ([pricing](https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/)) | 1 budget at \$5 | 0.00 |
+| AWS Budgets alert | Budget alerts free ([pricing](https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/)) | 1 budget at \$15 | 0.00 |
 | CloudTrail audit trail | First copy of management events free; pay S3 storage only | \<50 MB | \<0.01 |
 | Data-health panel in the dashboard | Built from ingestion_runs by the build job | — | included above |
 | **Optional** |  |  |  |
@@ -277,7 +277,7 @@ What keeps this accurate:
 
 - **Free allowances are per account.** If this account runs other workloads, they share the same Lambda, CloudWatch and SNS limits.
 
-- **The \$5 budget alert** emails you if the bill drifts, so an estimate error shows up within a month.
+- **The \$15 budget alert** emails you if the bill drifts, so an estimate error shows up within a month.
 
 Cost traps the design avoids:
 
@@ -328,7 +328,7 @@ Monitoring is sized to stay inside CloudWatch's free 10 metrics, 10 alarms and 3
 | Alarms → SNS email | Lambda errors (all functions), Lambda throttles, dead-letter queue not empty, 2 failed runs in a row, any stale P1 source, rate-limit headroom under 20%, manifest older than 90 min in market hours, bill over \$5 | 8 | 10 |
 | CloudWatch ops dashboard | Lambda runs, errors and duration; the 6 metrics; S3 size; CloudFront requests | 1 | 3 |
 | Data-health panel (in the app) | Last success, age and error for every source, from ingestion_runs | 1 | not CloudWatch |
-| AWS Budgets | Email at 80% and 100% of \$5 a month | 1 | free |
+| AWS Budgets | Email at 80% and 100% of \$15 a month | 1 | free |
 
 - **Freshness rules:** each source has a max age (hourly sources 2 h on trading days, daily 30 h, weekly 8 days). A stale source turns its panel amber.
 
@@ -567,7 +567,7 @@ AWS list prices, us-east-1, checked 3 Oct 2026 · usage estimated from the data 
 
 The chart uses us-east-1 prices. In us-west-1 only S3 costs more (cents at this size); the us-east-1 alerts key adds \$1, giving \$22–36. The separate AWS Config bucket adds well under \$0.10 a month (a few MB of history a month at \$0.026/GB, with a bucket key keeping KMS requests negligible).
 
-Security Hub and Config costs scale with how often resources change, so batching deploys keeps them near the low end. The December 2026 cuts (accepted risk, refs #337) turn the NIST standard off, leave Inspector on ECR only, disable the GuardDuty add-ons, and remove the malware plan. Malware Protection for S3, if the plan were recreated, is \$0.09/GB scanned plus \$0.215 per 1,000 objects evaluated after a small free tier; nothing in the lake is scanned while the plan stays removed. The hourly canary default saves about \$2.50 versus a 15-minute canary. The \$40 budget alert gives headroom above the high estimate.
+Security Hub and Config costs scale with how often resources change, so batching deploys keeps them near the low end. The December 2026 cuts (accepted risk, refs #337) turn the NIST standard off, leave Inspector on ECR only, disable the GuardDuty add-ons, and remove the malware plan. Malware Protection for S3, if the plan were recreated, is \$0.09/GB scanned plus \$0.215 per 1,000 objects evaluated after a small free tier; nothing in the lake is scanned while the plan stays removed. The hourly canary default saves about \$2.50 versus a 15-minute canary. The monthly AWS Budgets alert is \$15 (80% actual, 100% forecast). That cap is below the \$22–36 high estimate, so a bill in that range crosses it.
 
 Price sources: [GuardDuty](https://aws.amazon.com/guardduty/pricing/), [Security Hub CSPM](https://aws.amazon.com/security-hub/cspm/pricing/), [Config](https://aws.amazon.com/config/pricing/), [Inspector](https://aws.amazon.com/inspector/pricing/), [KMS](https://aws.amazon.com/kms/pricing/), [CloudTrail](https://aws.amazon.com/cloudtrail/pricing/), [Synthetics](https://aws.amazon.com/blogs/aws/new-use-cloudwatch-synthetics-to-monitor-sites-api-endpoints-web-workflows-and-more/), [X-Ray](https://lumigo.io/learn/what-is-aws-x-ray/), [EventBridge](https://aws.amazon.com/eventbridge/pricing/), [Cognito](https://aws.amazon.com/cognito/pricing/).
 
@@ -583,7 +583,7 @@ The starter (investor-dashboard-infra.zip, AWS provider 6.x) deploys everything 
 | security_services | GuardDuty detector with paid features and the malware plan off (accepted risk, refs #337); Security Hub with the NIST 800-53 Rev 5 standard off; Inspector for ECR only; Access Analyzer; account guardrails |
 | alerting | Encrypted ops and security topics; 9 EventBridge rules, including API key changes; per-issue email and optional SMS caps on fixed Pacific clock windows |
 | us_east_1 | CloudFront 5xx alarm with its own encrypted topic and key; forwarding of IAM and root sign-in events to the primary region |
-| observability | Log groups, saved queries, alarms with SLO burn rates, 2 dashboards, canary, \$40 budget |
+| observability | Log groups, saved queries, alarms with SLO burn rates, 2 dashboards, canary, \$15 budget |
 | api_keys | 14 SSM SecureStrings with rotation periods (now including FINRA); daily 8:00 PT check that emails reminders |
 | site_auth | Invite-only Cognito user pool (Plus, MFA off / password-only for now) and PKCE web client |
 | user_prefs | DynamoDB prefs table, site API (GET/PUT /prefs, JWT authorizer), per-user isolation role, collector read policy, 5xx alarm |

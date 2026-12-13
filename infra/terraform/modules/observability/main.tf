@@ -561,3 +561,21 @@ resource "aws_budgets_budget" "monthly" {
     subscriber_email_addresses = var.budget_emails
   }
 }
+
+output "monthly_budget" {
+  description = "Monthly AWS Budgets cost cap and its email notifications. Tests read this because a terraform test cannot see resources inside a child module."
+  value = {
+    name         = aws_budgets_budget.monthly.name
+    limit_amount = aws_budgets_budget.monthly.limit_amount
+    limit_unit   = aws_budgets_budget.monthly.limit_unit
+    time_unit    = aws_budgets_budget.monthly.time_unit
+    notifications = [
+      for note in aws_budgets_budget.monthly.notification : {
+        comparison_operator = note.comparison_operator
+        threshold           = note.threshold
+        threshold_type      = note.threshold_type
+        notification_type   = note.notification_type
+      }
+    ]
+  }
+}

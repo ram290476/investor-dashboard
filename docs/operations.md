@@ -196,6 +196,12 @@ This repository is public, so its workflow logs are public too. The workflow mas
 address found in `TERRAFORM_TFVARS` before Terraform runs. Any other value in that secret may
 appear in plan output, so keep only non-sensitive settings in it.
 
+`monthly_budget_usd` defaults to 15 (email at 80% of actual spend and 100% of the forecast).
+Deploy production writes `TERRAFORM_TFVARS` to `infra/terraform/terraform.tfvars` and removes
+only a `site_domain` assignment. A `monthly_budget_usd` line in that secret overrides the
+default. If the secret still sets `monthly_budget_usd = 40`, the applied budget stays 40
+until the secret is changed to 15. The secret's value is not in this repository.
+
 `DEPLOY_ALLOW_DESTROY` is not one of those four, and the deploy does not require it. Leave it
 unset on the `production` environment. Only someone who can edit that environment can set it.
 Setting it does not by itself deploy anything: set it to `true`, dispatch **Deploy production**
