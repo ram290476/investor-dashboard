@@ -167,6 +167,7 @@ Accepted-risk comments in infrastructure code explain individual Checkov suppres
 
 | Lever | Saves | Trade-off |
 | --- | --- | --- |
+| Config `recording_frequency = "CONTINUOUS"` (issue #349; the Dec 1 daily setting is reverted) | At the chart's midpoint of 1,500 configuration changes a month: about $13.50 if each change is on its own day, or about $4.50 if changes come in pairs. Across 1,000–2,000 changes and one or two changes per resource per day, about $3–$18. A periodic item is $0.012 and a continuous item is $0.003. Savings are $0 when the same resource changes 4 or more times in one day | None on scope. History is available as changes happen. `all_supported` and global IAM types stay on |
 | `canary_rate_minutes = 60` (the default since #337) | ~$2.50/month versus a 15-minute canary | Outages detected in up to 2 h instead of 30 min |
 | GuardDuty paid features and the S3 malware plan off (accepted, refs #337) | The add-ons. Malware Protection list price, if the plan were recreated, is $0.09/GB plus $0.215 per 1,000 objects after 1 GB and 1,000 objects free, not a flat monthly dollar | No scan of `raw/company_ir/` or `raw/fund_filings/`. `enable_malware_protection = false` drops the leftover IAM role (a destroy). The plan itself is already removed |
 | Inspector `resource_types = ["ECR"]` (accepted, refs #337) | ~$0.30 per zip function | Lambda functions are not scanned. Only the container image is scanned |

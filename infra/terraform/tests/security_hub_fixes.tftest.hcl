@@ -118,6 +118,22 @@ run "security_hub_fixes" {
     error_message = "Recorder name must stay ${var.project}-recorder; a name change forces replacement."
   }
 
+  # Issue #349. Frequency is an in-place update. Scope stays account-wide, including IAM.
+  assert {
+    condition     = module.audit_logging.config_recording_frequency == "CONTINUOUS"
+    error_message = "Config must record continuously. A daily configuration item is $0.012 versus $0.003 continuous, and this account does not change the same resource 4 times in one day."
+  }
+
+  assert {
+    condition     = module.audit_logging.config_records_all_supported == true
+    error_message = "Config must keep recording every supported regional type. Excluding types requires all_supported = false, which drops include_global_resource_types."
+  }
+
+  assert {
+    condition     = module.audit_logging.config_include_global_resource_types == true
+    error_message = "Config must keep recording global IAM types."
+  }
+
   assert {
     condition     = module.audit_logging.config_service_linked_role_service == "config.amazonaws.com"
     error_message = "The Config service-linked role must be created for config.amazonaws.com."
