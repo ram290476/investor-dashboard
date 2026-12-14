@@ -218,6 +218,12 @@ variable "enable_cloudfront_alarms" {
   default     = true
 }
 
+variable "enable_guardduty" {
+  description = "Run the us-west-1 GuardDuty detector when true. False (the default) suspends detector 6cb5e1de32374fe1a4366656cb5fe562 in place, matching the manual suspend at 12:16 PM PT on Dec 13 2026 (issue #354). The detector resource, its disabled features, and the guardduty-findings EventBridge rule stay. Setting true is an in-place update. Do not remove the resource: deleting a detector drops its findings."
+  type        = bool
+  default     = false
+}
+
 variable "enable_malware_protection" {
   description = "Keep the GuardDuty Malware Protection plan for downloaded documents under raw/company_ir/ and raw/fund_filings/ (SI-3). List price is $0.09 per GB scanned plus $0.215 per 1,000 objects evaluated, after 1 GB and 1,000 objects free per month per Region. Since issue #337 (2026-12-01) the plan itself is removed; this flag now only keeps the plan's IAM role and policy. Setting it false destroys that role, which is a destroy; leave it true."
   type        = bool

@@ -171,30 +171,6 @@ resource "aws_appautoscaling_policy" "prefs_write" {
   }
 }
 
-# A throttle means a request arrived before auto scaling raised capacity.
-# Ops email, same topic as the API 5xx alarm. Missing data is idle, not an outage.
-resource "aws_cloudwatch_metric_alarm" "prefs_throttle" {
-  for_each = {
-    read  = "ReadThrottleEvents"
-    write = "WriteThrottleEvents"
-  }
-
-  alarm_name          = "${var.name}-user-prefs-${each.key}-throttle"
-  alarm_description   = "User prefs table saw ${each.key} throttle events"
-  namespace           = "AWS/DynamoDB"
-  metric_name         = each.value
-  statistic           = "Sum"
-  dimensions          = { TableName = aws_dynamodb_table.prefs.name }
-  period              = 300
-  evaluation_periods  = 1
-  datapoints_to_alarm = 1
-  comparison_operator = "GreaterThanThreshold"
-  threshold           = 0
-  treat_missing_data  = "notBreaching"
-  alarm_actions       = [var.ops_topic_arn]
-  ok_actions          = [var.ops_topic_arn]
-}
-
 # ---------------------------------------------------------------------------
 # Tenant isolation (AC-3, AC-6): the API function cannot touch the table itself.
 # For each request it assumes prefs_access with session tag sub=<JWT sub>; that
@@ -545,7 +521,9 @@ resource "aws_cloudwatch_metric_alarm" "api_5xx" {
 # "event" and "code" keys. (A quoted-term pattern such as `"event": "x"` is rejected
 # by PutMetricFilter: the bare colon is not valid filter syntax.)
 locals {
-  prefs_api_error_alarms = {
+  # Filters stay for every code. They are free. Alarms stay for the two codes
+  # the Dec 13 2026 audit kept (#354). The other five alarm resources are removed.
+  prefs_api_error_metrics = {
     STS_UNAVAILABLE = {
       event       = "prefs_api_error"
       description = "Site API could not assume the preferences role (STS)"
@@ -575,10 +553,15 @@ locals {
       description = "Site API saved preferences but could not publish TickerAdded"
     }
   }
+
+  prefs_api_error_alarms = {
+    for code in ["SERVING_READ_FAILED", "INTERNAL"] :
+    code => local.prefs_api_error_metrics[code]
+  }
 }
 
 resource "aws_cloudwatch_log_metric_filter" "prefs_api_error" {
-  for_each       = local.prefs_api_error_alarms
+  for_each       = local.prefs_api_error_metrics
   name           = "${var.name}-prefs-api-${lower(replace(each.key, "_", "-"))}"
   log_group_name = aws_cloudwatch_log_group.api_fn.name
   pattern        = "{ ($.event = \"${each.value.event}\") && ($.code = \"${each.key}\") }"
