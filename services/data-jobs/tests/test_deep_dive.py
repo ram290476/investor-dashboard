@@ -1812,3 +1812,91 @@ def test_mrvl_catalog_margin_rates_use_the_recorded_quarter():
     for tile in (*tiles.values(), gross_tile):
         assert tile["approved"] is False and tile["approval_state"] == "proposed"
         assert all(item["forecast"] is False for item in tile["patterns"])
+
+
+def test_nvda_catalog_margin_rates_use_the_recorded_quarter():
+    """Recorded companyfacts quarters through the Oct 25, 2026 report. No network. Nothing is approved.
+
+    Dollar gross profit and operating income had a sustained-deceleration flag on the prior
+    quarter. The new quarter clears that flag. Gross margin still ticks down, so the rate
+    card is not the same fact as the dollar card.
+    """
+    catalog = ir.load_catalog("NVDA")
+    assert ir.validate_catalog(catalog) == []
+    assert all(item["status"] == "proposed" and item.get("approved_by") in (None, "") for item in catalog["metrics"])
+    derived = {item["metric_id"]: item for item in catalog["deep_dive"]["derived"]}
+    assert derived["gross_margin"]["numerator"] == "gross_profit"
+    assert derived["gross_margin"]["denominator"] == "revenue_gaap"
+    assert derived["operating_margin"]["numerator"] == "operating_income"
+    assert derived["operating_margin"]["denominator"] == "revenue_gaap"
+    assert derived["gross_margin"]["op"] == "ratio" and derived["operating_margin"]["op"] == "ratio"
+    section = next(item for item in catalog["deep_dive"]["sections"] if item["id"] == "margins")
+    assert section["archetype"] == "growth_margin"
+    assert section["title"] == "Margin rates"
+    assert _section_metric_ids(section) == ["gross_margin", "operating_margin"]
+    assert section.get("hide_when_empty") is True
+    assert "eps_diluted" not in _section_metric_ids(section)
+    empty = dd.assemble_deep_dive(catalog, [])
+    assert "margins" not in [item["id"] for item in empty["sections"]]
+    periods = ["2026Q1", "2026Q2", "2026Q3", "2026Q4", "2027Q1", "2027Q2", "2027Q3"]
+    revenue = [
+        44_062_000_000, 46_743_000_000, 57_006_000_000, 68_127_000_000,
+        81_616_000_000, 96_221_000_000, 115_844_000_000,
+    ]
+    gross = [
+        26_668_000_000, 33_853_000_000, 41_849_000_000, 51_093_000_000,
+        61_157_000_000, 72_142_000_000, 86_676_000_000,
+    ]
+    operating = [
+        21_638_000_000, 28_440_000_000, 36_010_000_000, 44_299_000_000,
+        53_536_000_000, 63_734_000_000, 77_520_000_000,
+    ]
+
+    def recorded(count: int) -> list[dict]:
+        window = periods[:count]
+        return (
+            _metric_rows("revenue_gaap", list(zip(window, revenue[:count], strict=True)))
+            + _metric_rows("gross_profit", list(zip(window, gross[:count], strict=True)))
+            + _metric_rows("operating_income", list(zip(window, operating[:count], strict=True)))
+        )
+
+    prior = dd.assemble_deep_dive(catalog, recorded(6), generated_at="2026-12-15T00:00:00Z")
+    prior_dollars = next(item for item in prior["sections"] if item["id"] == "consolidated-results")
+    prior_gross = next(
+        panel["kpis"][0] for panel in prior_dollars["panels"] if panel["kpis"][0]["metric_id"] == "gross_profit"
+    )
+    prior_operating = next(
+        panel["kpis"][0] for panel in prior_dollars["panels"] if panel["kpis"][0]["metric_id"] == "operating_income"
+    )
+    assert "deceleration" in _kinds(prior_gross)
+    assert "deceleration" in _kinds(prior_operating)
+
+    document = dd.assemble_deep_dive(catalog, recorded(7), generated_at="2026-12-15T00:00:00Z")
+    rates = next(item for item in document["sections"] if item["id"] == "margins")
+    tiles = {panel["kpis"][0]["metric_id"]: panel["kpis"][0] for panel in rates["panels"]}
+    assert tiles["gross_margin"]["period"] == "2027Q3"
+    assert round(tiles["gross_margin"]["value"], 4) == 0.7482
+    assert tiles["gross_margin"]["qoq"] < 0
+    assert tiles["gross_margin"]["yoy"] > 0
+    assert _kinds(tiles["gross_margin"]) == []
+    assert round(tiles["operating_margin"]["value"], 4) == 0.6692
+    assert tiles["operating_margin"]["qoq"] > 0
+    assert "growth_streak" in _kinds(tiles["operating_margin"])
+    streak = next(item for item in tiles["operating_margin"]["patterns"] if item["kind"] == "growth_streak")
+    assert "6 periods" in streak["label"]
+    dollars = next(item for item in document["sections"] if item["id"] == "consolidated-results")
+    gross_tile = next(
+        panel["kpis"][0] for panel in dollars["panels"] if panel["kpis"][0]["metric_id"] == "gross_profit"
+    )
+    income_tile = next(
+        panel["kpis"][0] for panel in dollars["panels"] if panel["kpis"][0]["metric_id"] == "operating_income"
+    )
+    assert gross_tile["period"] == "2027Q3"
+    assert round(gross_tile["qoq"], 4) == 0.2015
+    assert _kinds(gross_tile) == ["growth_streak"]
+    assert "deceleration" not in _kinds(income_tile)
+    assert "growth_streak" in _kinds(income_tile)
+    for tile in (*tiles.values(), gross_tile, income_tile):
+        assert tile["approved"] is False and tile["approval_state"] == "proposed"
+        assert all(item["forecast"] is False and "not a forecast" in item["note"].lower() for item in tile["patterns"])
+    assert rates["panels"][0]["kind"] == "headline-card"
