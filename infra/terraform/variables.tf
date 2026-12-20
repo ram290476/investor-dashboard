@@ -133,9 +133,9 @@ variable "sms_max_per_window" {
 }
 
 variable "monthly_budget_usd" {
-  description = "Monthly cost budget. Emails at 80% actual and 100% forecast."
+  description = "Monthly cost budget in USD (default 15). Emails at 80% actual and 100% forecast. A monthly_budget_usd line in the Deploy production TERRAFORM_TFVARS secret overrides this default."
   type        = number
-  default     = 40
+  default     = 15
 }
 
 variable "audit_retention_days" {
