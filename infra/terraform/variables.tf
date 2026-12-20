@@ -218,6 +218,12 @@ variable "enable_cloudfront_alarms" {
   default     = true
 }
 
+variable "enable_guardduty" {
+  description = "Run the us-west-1 GuardDuty detector when true. False (the default) suspends detector 6cb5e1de32374fe1a4366656cb5fe562 in place, matching the manual suspend at 12:16 PM PT on Dec 13 2026 (issue #354). The detector resource, its disabled features, and the guardduty-findings EventBridge rule stay. Setting true is an in-place update. Do not remove the resource: deleting a detector drops its findings."
+  type        = bool
+  default     = false
+}
+
 variable "enable_malware_protection" {
   description = "Keep the GuardDuty Malware Protection plan for downloaded documents under raw/company_ir/ and raw/fund_filings/ (SI-3). List price is $0.09 per GB scanned plus $0.215 per 1,000 objects evaluated, after 1 GB and 1,000 objects free per month per Region. Since issue #337 (2026-12-01) the plan itself is removed; this flag now only keeps the plan's IAM role and policy. Setting it false destroys that role, which is a destroy; leave it true."
   type        = bool
@@ -792,6 +798,76 @@ variable "hybrido_collector_schedules" {
   validation {
     condition     = alltrue([for name in var.hybrido_collector_schedules : contains(keys(var.jobs), name)])
     error_message = "hybrido_collector_schedules must be a subset of var.jobs."
+  }
+}
+
+variable "disable_hybrido_json_job_schedules" {
+  description = "When true, EventBridge Scheduler schedules for the JSON jobs (q2-company-ir-collect, deep-dive-collect, fund-profile, dashboard-build) are DISABLED in place. Event-only q2-company-ir-serve and status-feed have no schedule. Default false. Does not disable the 16 Parquet collectors and does not remove Lambdas or rules."
+  type        = bool
+  default     = false
+}
+
+variable "hybrido_json_job_schedules" {
+  description = "Job keys whose schedules disable in place when disable_hybrido_json_job_schedules is true. Must not overlap hybrido_collector_schedules."
+  type        = set(string)
+  default = [
+    "q2-company-ir-collect",
+    "deep-dive-collect",
+    "fund-profile",
+    "dashboard-build",
+  ]
+
+  validation {
+    condition     = length(setintersection(var.hybrido_json_job_schedules, var.hybrido_collector_schedules)) == 0
+    error_message = "hybrido_json_job_schedules must not overlap hybrido_collector_schedules."
+  }
+
+  validation {
+    condition     = alltrue([for name in var.hybrido_json_job_schedules : contains(keys(var.jobs), name)])
+    error_message = "hybrido_json_job_schedules must be a subset of var.jobs."
+  }
+}
+
+variable "disable_hybrido_job_event_rules" {
+  description = "When true, EventBridge rules for TickerAdded and Job Finished chains are DISABLED in place. The rules, Lambdas, and log groups stay. Default false. Turn this on only after local_collect --follow is running, or backfill, trend-metrics, extract, dashboard-build, status-feed, and serve stop."
+  type        = bool
+  default     = false
+}
+
+variable "disable_hybrido_release_one_offs" {
+  description = "When true, the release-day Lambda stops creating one-off Scheduler at() schedules. Schedules already created are not deleted. Default false leaves release-day's environment unchanged."
+  type        = bool
+  default     = false
+}
+
+variable "enable_hybrido_lake_write" {
+  description = "When true, manage the Hybrido upload role, its additive write policy, and the Roles Anywhere profile. Default false creates nothing. Import the existing role before setting this, and set hybrido_trust_anchor_arn. An administrator must allow iam:PassRole to rolesanywhere.amazonaws.com first."
+  type        = bool
+  default     = false
+}
+
+variable "hybrido_trust_anchor_arn" {
+  description = "Roles Anywhere trust anchor ARN. Required only when enable_hybrido_lake_write is true. The role trust is pinned to this ARN."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = (
+      !var.enable_hybrido_lake_write ||
+      can(regex("^arn:[a-z0-9-]+:rolesanywhere:[a-z0-9-]+:[0-9]{12}:trust-anchor/[A-Za-z0-9-]+$", var.hybrido_trust_anchor_arn))
+    )
+    error_message = "Set hybrido_trust_anchor_arn to the Roles Anywhere trust anchor ARN before enable_hybrido_lake_write."
+  }
+}
+
+variable "hybrido_certificate_cn" {
+  description = "Certificate common name allowed to assume the Hybrido upload role."
+  type        = string
+  default     = "invdash-hybrido-parquet-sync"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", var.hybrido_certificate_cn))
+    error_message = "hybrido_certificate_cn must be a single certificate common name."
   }
 }
 

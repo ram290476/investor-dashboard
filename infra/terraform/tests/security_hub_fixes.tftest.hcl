@@ -118,6 +118,22 @@ run "security_hub_fixes" {
     error_message = "Recorder name must stay ${var.project}-recorder; a name change forces replacement."
   }
 
+  # Issue #349. Frequency is an in-place update. Scope stays account-wide, including IAM.
+  assert {
+    condition     = module.audit_logging.config_recording_frequency == "CONTINUOUS"
+    error_message = "Config must record continuously. A daily configuration item is $0.012 versus $0.003 continuous, and this account does not change the same resource 4 times in one day."
+  }
+
+  assert {
+    condition     = module.audit_logging.config_records_all_supported == true
+    error_message = "Config must keep recording every supported regional type. Excluding types requires all_supported = false, which drops include_global_resource_types."
+  }
+
+  assert {
+    condition     = module.audit_logging.config_include_global_resource_types == true
+    error_message = "Config must keep recording global IAM types."
+  }
+
   assert {
     condition     = module.audit_logging.config_service_linked_role_service == "config.amazonaws.com"
     error_message = "The Config service-linked role must be created for config.amazonaws.com."
@@ -214,6 +230,38 @@ run "security_hub_fixes" {
       && !strcontains(file("${path.module}/modules/security_services/main.tf"), "resource \"aws_default_security_group\"")
     )
     error_message = "The default VPC lookup and aws_default_security_group must not be declared; the default VPC was deleted."
+  }
+
+  # #354: suspend the detector in place. enable is a variable defaulting to false.
+  # count on the detector would destroy it.
+  assert {
+    condition = length(regexall(
+      "variable \"enable_guardduty\" \\{[^}]*default\\s+=\\s+false",
+      file("${path.module}/variables.tf"),
+    )) == 1
+    error_message = "enable_guardduty must default to false."
+  }
+
+  assert {
+    condition = strcontains(
+      file("${path.module}/main.tf"),
+      "enable_guardduty          = var.enable_guardduty",
+    )
+    error_message = "The root module must pass enable_guardduty into security_services."
+  }
+
+  assert {
+    condition = (
+      length(regexall(
+        "resource \"aws_guardduty_detector\" \"this\" \\{[^}]*enable\\s+=\\s+var\\.enable_guardduty",
+        file("${path.module}/modules/security_services/main.tf"),
+      )) == 1
+      && length(regexall(
+        "resource \"aws_guardduty_detector\" \"this\" \\{[^}]*count\\s*=",
+        file("${path.module}/modules/security_services/main.tf"),
+      )) == 0
+    )
+    error_message = "The GuardDuty detector must set enable = var.enable_guardduty and must not use count."
   }
 }
 
