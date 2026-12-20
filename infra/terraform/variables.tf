@@ -552,11 +552,12 @@ variable "jobs" {
       api_keys       = []
       reads_prefs    = true
     }
-    # Weekly safety net; D1 also schedules a one-off run the day after earnings
+    # Weekly safety net; D1 also schedules a one-off run the day after earnings.
+    # A new watchlist ticker waits for this Monday 08:30 ET run. No ticker-added rule.
     q1-fundamentals = {
       handler        = "fundamentals.handler"
       schedule       = "cron(30 8 ? * MON *)"
-      triggers       = ["ticker-added"]
+      triggers       = []
       memory         = 1024
       timeout        = 300
       read_prefixes  = ["manual/fundamentals/", "curated/fundamentals_quarterly/", "curated/company_metrics/"]
@@ -621,11 +622,12 @@ variable "jobs" {
       reads_prefs    = true
     }
     # Daily poll; writes only when FINRA publishes a new settlement date (twice a month).
-    # ticker-added also runs a one-time full-history catch-up for tickers that have none stored.
+    # The weekday 18:30 ET run fetches full history for any watchlist equity not yet in
+    # history_complete, then stays incremental. No ticker-added rule.
     short-interest = {
       handler        = "short_interest.handler"
       schedule       = "cron(30 18 ? * MON-FRI *)"
-      triggers       = ["ticker-added"]
+      triggers       = []
       memory         = 512
       timeout        = 300
       read_prefixes  = ["curated/short_interest/"]
@@ -645,17 +647,20 @@ variable "jobs" {
       api_keys       = ["alpaca-key-id", "alpaca-secret-key"]
       reads_prefs    = true
     }
-    # 5-year history when a user adds a ticker nobody followed; also run once at setup (O1)
+    # Every 15 minutes (see backfill_resume_schedule, which overrides this expression).
+    # The handler queues watchlist symbols that have no checkpoint, then resumes
+    # incomplete batches. Setup still invokes it with an explicit tickers list for
+    # the index ETF proxies. No ticker-added rule. reads_prefs lets that scan run.
     backfill = {
       handler        = "backfill.handler"
       schedule       = "rate(15 minutes)"
-      triggers       = ["ticker-added"]
+      triggers       = []
       memory         = 1024
       timeout        = 900
       read_prefixes  = ["curated/prices_daily/"]
       write_prefixes = ["curated/prices_daily/"]
       api_keys       = []
-      reads_prefs    = false
+      reads_prefs    = true
     }
     # Weekday evenings: Yahoo split/dividend check; rewrites a ticker's adjusted history on a new event
     price-reconcile = {
@@ -694,14 +699,15 @@ variable "jobs" {
       reads_prefs       = true
       manages_schedules = true
     }
-    # Weekday 06:00 ET, plus ticker-added. Five-year backfill for a new ticker and for
-    # watchlist names that do not yet have a complete EDGAR history. SEC_USER_AGENT is
-    # already in the shared job environment. Fair access: company_ir Pace (<=10 req/s)
-    # and backoff on 403/429. A partial run still rebuilds the dashboard.
+    # Weekday 06:00 ET. The watchlist scan five-year-backfills a new ticker and at most
+    # two other incomplete names that morning. Others stay incremental. No ticker-added
+    # rule. SEC_USER_AGENT is already in the shared job environment. Fair access:
+    # company_ir Pace (<=10 req/s) and backoff on 403/429. A partial run still rebuilds
+    # the dashboard.
     sec-filings = {
       handler        = "sec_filings.handler"
       schedule       = "cron(0 6 ? * MON-FRI *)"
-      triggers       = ["ticker-added"]
+      triggers       = []
       memory         = 1024
       timeout        = 600
       read_prefixes  = ["raw/sec_filings/", "curated/sec_filings/"]
@@ -710,10 +716,11 @@ variable "jobs" {
       reads_prefs    = true
     }
     # Fund holdings from SEC N-PORT (#223). Funds come only from the watchlist union.
+    # A new fund ticker waits for the weekday 07:00 ET run. No ticker-added rule.
     fund-filings = {
       handler        = "fund_filings.handler"
       schedule       = "cron(0 7 ? * MON-FRI *)"
-      triggers       = ["ticker-added"]
+      triggers       = []
       memory         = 1024
       timeout        = 600
       read_prefixes  = ["raw/fund_filings/", "curated/fund_filings/", "curated/fund_universe/", "curated/fund_holdings/", "curated/manager_holdings/", "serving/filings/", "serving/dashboard.json"]

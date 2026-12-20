@@ -22,7 +22,7 @@ GitHub Actions variable `SKIP_HYBRIDO_DEPLOY_JOB_INVOKE` is not set by the workf
 
 `disable_hybrido_collector_schedules` does not stop these:
 
-1. `TickerAdded` (`prefs_api.publish_ticker_added`) starts q1-fundamentals, short-interest, backfill, sec-filings, fund-filings, q2-company-ir-collect, and deep-dive-collect.
+1. `TickerAdded` (`prefs_api.publish_ticker_added`) starts q2-company-ir-collect and deep-dive-collect. It does not start q1-fundamentals, short-interest, backfill, sec-filings, or fund-filings. Those five pick up a new watchlist ticker on their next schedule. Backfill's 15-minute run scans the watchlist for symbols with no checkpoint.
 2. `job:Q2C?partial` starts q2-company-ir-extract.
 3. `job:BACKFILL?batches>0`, `job:D4`, `job:RECONCILE`, `job:M1`, and `job:D1` start release-day and trend-metrics. `job:BACKFILL?tickers_completed>0` starts dashboard-build.
 4. `.github/workflows/deploy.yml` invokes collect, extract, deep-dive, and serve on every production deploy.
@@ -61,18 +61,18 @@ Times are `America/New_York`, the same expressions as `var.jobs`.
 | regulatory-feeds | H3 | `cron(25 6-22 ? * MON-FRI *)` | |
 | gov-contracts | D5 | `cron(45 17 ? * MON-FRI *)` | |
 | macro-daily | D1 | `cron(0 7 ? * MON-FRI *)` | |
-| q1-fundamentals | Q1 | `cron(30 8 ? * MON *)` | ticker-added |
+| q1-fundamentals | Q1 | `cron(30 8 ? * MON *)` | |
 | q2-company-ir-collect | Q2C | `cron(15 7 ? * MON-FRI *)` | ticker-added, `job:H3` |
 | q2-company-ir-extract | Q2X | none | `job:Q2C?partial` |
 | q2-company-ir-serve | Q2S | none | `job:Q2X?partial`, `job:DEEP?partial` |
 | deep-dive-collect | DEEP | `cron(0 8 ? * MON *)` | ticker-added |
-| short-interest | SHORT | `cron(30 18 ? * MON-FRI *)` | ticker-added |
+| short-interest | SHORT | `cron(30 18 ? * MON-FRI *)` | |
 | options-daily | OPTIONS | `cron(50 16 ? * MON-FRI *)` | |
-| backfill | BACKFILL | `rate(15 minutes)` | ticker-added |
+| backfill | BACKFILL | `rate(15 minutes)` | |
 | price-reconcile | RECONCILE | `cron(15 19 ? * MON-FRI *)` | |
 | release-day | M1 | `cron(35 6 ? * MON-FRI *)` | `job:BACKFILL?batches>0`, `job:D4`, `job:RECONCILE` |
-| sec-filings | SEC | `cron(0 6 ? * MON-FRI *)` | ticker-added |
-| fund-filings | FUND | `cron(0 7 ? * MON-FRI *)` | ticker-added |
+| sec-filings | SEC | `cron(0 6 ? * MON-FRI *)` | |
+| fund-filings | FUND | `cron(0 7 ? * MON-FRI *)` | |
 | fund-profile | FUNDPROFILE | `cron(0 8 ? * MON *)` | |
 | trend-metrics | TREND | none | `job:D4`, `job:M1`, `job:RECONCILE`, `job:D1`, `job:BACKFILL?batches>0` |
 | dashboard-build | DASHBOARD | weekdays 07:45 through 21:45 ET | job events listed in `var.jobs`; a schedule publishes only when pending |

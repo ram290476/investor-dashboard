@@ -272,8 +272,13 @@ run "hybrido_extra_flags_stay_off_and_do_not_create_the_role" {
   }
 
   assert {
-    condition     = module.jobs.event_rule_states["backfill--ticker-added"] == null
-    error_message = "TickerAdded rules stay unset while the event-rule flag is false."
+    condition     = contains(keys(module.jobs.event_rule_states), "backfill--ticker-added") == false
+    error_message = "Backfill must not have a ticker-added rule. The 15-minute schedule picks up new watchlist tickers."
+  }
+
+  assert {
+    condition     = module.jobs.event_rule_states["deep-dive-collect--ticker-added"] == null
+    error_message = "TickerAdded rules that remain stay unset while the event-rule flag is false."
   }
 
   assert {
@@ -324,8 +329,13 @@ run "hybrido_event_rules_disable_in_place" {
   }
 
   assert {
-    condition     = module.jobs.event_rule_states["backfill--ticker-added"] == "DISABLED"
-    error_message = "TickerAdded must disable in place."
+    condition     = contains(keys(module.jobs.event_rule_states), "backfill--ticker-added") == false
+    error_message = "Disabling event rules must not recreate the removed backfill ticker-added rule."
+  }
+
+  assert {
+    condition     = module.jobs.event_rule_states["deep-dive-collect--ticker-added"] == "DISABLED"
+    error_message = "A remaining TickerAdded rule must disable in place."
   }
 
   assert {

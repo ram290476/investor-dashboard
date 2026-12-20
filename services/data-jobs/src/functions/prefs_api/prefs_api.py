@@ -27,8 +27,9 @@ or is an index proxy (SPY, DIA, QQQ, IWM, XLY, ITA, SMH). Other symbols return 4
 GET /dashboard, /chart/{ticker} and /status are gzip-encoded when the client accepts gzip and the
 JSON body is over 1 KB. The Lambda response stays under the 6 MiB synchronous payload limit.
 
-Adding a ticker nobody else follows publishes a TickerAdded event; the backfill
-job then loads 5 years of daily history for it.
+Adding a ticker publishes a TickerAdded event. Company IR collect and deep-dive
+collect still start from that event. The five-year price backfill does not: its
+15-minute schedule reads the watchlist and queues symbols with no checkpoint.
 """
 
 from __future__ import annotations

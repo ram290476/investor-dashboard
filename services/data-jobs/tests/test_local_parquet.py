@@ -554,11 +554,6 @@ def test_follow_matches_eventbridge_rules_and_guards_company_metrics():
     hourly, _ = local_follow.chain_jobs({"job": "H3", "outcome": "success"}, own_events=True)
     assert set(hourly) == {"status-feed", "dashboard-build", "q2-company-ir-collect"}
     assert set(local_follow.ticker_added_names()) == {
-        "q1-fundamentals",
-        "short-interest",
-        "backfill",
-        "sec-filings",
-        "fund-filings",
         "q2-company-ir-collect",
         "deep-dive-collect",
     }

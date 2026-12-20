@@ -283,6 +283,9 @@ jobs:
       # variable to the string true only after Hybrido owns collect, extract, deep-dive,
       # and serve. Until then this step still invokes those Lambdas, including extract,
       # which writes curated/company_metrics/.
+      #
+      # That invoke is deploy-driven, not a watchlist or ticker-added trigger (issue #348).
+      # The step is already skipped when SKIP_HYBRIDO_DEPLOY_JOB_INVOKE is the string true.
       - name: Backfill company metrics and deep dive
         if: vars.SKIP_HYBRIDO_DEPLOY_JOB_INVOKE != 'true'
         working-directory: infra/terraform
