@@ -93,6 +93,18 @@ variable "collector_schedules_to_disable" {
   default     = []
 }
 
+variable "disable_job_event_rules" {
+  description = "When true, EventBridge rules that start data jobs are DISABLED in place. false leaves state unset, which stays ENABLED. for_each stays local.triggers, so this is not a destroy or replace."
+  type        = bool
+  default     = false
+}
+
+variable "disable_release_one_offs" {
+  description = "When true, the release-day Lambda gets DISABLE_RELEASE_ONE_OFFS=1 and stops creating at() schedules. Existing one-offs are not deleted. false leaves the environment unchanged."
+  type        = bool
+  default     = false
+}
+
 data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 data "aws_region" "current" {}
@@ -288,6 +300,8 @@ resource "aws_lambda_function" "job" {
       PREFS_TABLE = var.prefs_table_name
       }, each.value.manages_schedules && length(local.scheduled) > 0 ? {
       SCHEDULER_ROLE_ARN = aws_iam_role.scheduler[0].arn
+      } : {}, each.key == "release-day" && var.disable_release_one_offs ? {
+      DISABLE_RELEASE_ONE_OFFS = "1"
     } : {})
   }
 
@@ -424,6 +438,8 @@ resource "aws_cloudwatch_event_rule" "trigger" {
   for_each    = local.triggers
   name        = "${var.name}-${each.key}"
   description = "Start ${each.value.job} on ${each.value.trigger}"
+  # null keeps the attribute unset, so a false flag does not touch a rule that is already ENABLED.
+  state = var.disable_job_event_rules ? "DISABLED" : null
   event_pattern = each.value.trigger == "ticker-added" ? jsonencode({
     source        = [var.prefs_event_source]
     "detail-type" = ["TickerAdded"]
@@ -476,6 +492,19 @@ output "function_names" {
 output "schedule_states" {
   description = "Scheduler state for each job that has a schedule. DISABLED is an in-place update; the schedule resource stays."
   value       = { for key, schedule in aws_scheduler_schedule.job : key => schedule.state }
+}
+
+output "event_rule_states" {
+  description = "EventBridge rule state for each data-job trigger. null means the rule stays at its current ENABLED state."
+  value       = { for key, rule in aws_cloudwatch_event_rule.trigger : key => rule.state }
+}
+
+output "release_day_disables_one_offs" {
+  description = "True only when the release-day Lambda environment includes DISABLE_RELEASE_ONE_OFFS."
+  value = try(
+    contains(keys(aws_lambda_function.job["release-day"].environment[0].variables), "DISABLE_RELEASE_ONE_OFFS"),
+    false,
+  )
 }
 
 output "log_group_names" {

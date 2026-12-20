@@ -24,6 +24,12 @@ variable "enable_malware_protection" {
   type = bool
 }
 
+variable "enable_guardduty" {
+  description = "Run the GuardDuty detector when true. False suspends it in place (the detector id and findings stay). Do not remove this resource or set count on it: deleting the detector drops findings for the region."
+  type        = bool
+  default     = false
+}
+
 data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 data "aws_region" "current" {}
@@ -39,12 +45,15 @@ locals {
 }
 
 # ---------------------------------------------------------------------------
-# GuardDuty: the detector and Lambda network activity (SI-4, IR-4).
+# GuardDuty detector, suspended in place when enable_guardduty is false (#354).
+# enable = false keeps the detector id and existing findings. Do not delete this
+# resource or set count: that destroys the detector. Paid features stay DISABLED.
 # S3 data-event protection is a paid add-on and stays DISABLED in place.
 # ---------------------------------------------------------------------------
 resource "aws_guardduty_detector" "this" {
   #checkov:skip=CKV2_AWS_3:Single-account deployment; no AWS Organization to delegate GuardDuty to
-  enable                       = true
+  #checkov:skip=CKV_AWS_238:Detector is suspended in place (enable_guardduty defaults to false, issue 354). The resource stays so apply does not delete the detector or its findings.
+  enable                       = var.enable_guardduty
   finding_publishing_frequency = "FIFTEEN_MINUTES"
 }
 

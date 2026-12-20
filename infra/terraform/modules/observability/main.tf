@@ -141,8 +141,10 @@ resource "aws_cloudwatch_query_definition" "trace_a_run" {
 }
 
 # ---------------------------------------------------------------------------
-# Alarms -> ops topic. Eight base alarms, including the 4 MiB dashboard payload alarm,
-# plus three canary alarms when the health URL is set.
+# Alarms -> ops topic. Five alarms in this map (lambda errors, dead-letter queue,
+# stale P1, freshness SLO, 4 MiB dashboard payload), plus the separate failed-runs
+# alarm, plus three canary alarms when the health URL is set. Lambda throttles and
+# rate-limit headroom were removed (#354).
 # ---------------------------------------------------------------------------
 locals {
   app_dims = { service = var.name } # Powertools adds this dimension; keep it constant across functions.
@@ -152,12 +154,6 @@ locals {
       description = "Any job Lambda errored in two consecutive 15-minute windows"
       namespace   = "AWS/Lambda", metric = "Errors", stat = "Sum", dims = jsonencode({})
       period      = 900, evals = 2, datapoints = 2
-      op          = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
-    }
-    lambda-throttles = {
-      description = "Lambda throttled (concurrency cap reached)"
-      namespace   = "AWS/Lambda", metric = "Throttles", stat = "Sum", dims = jsonencode({})
-      period      = 900, evals = 1, datapoints = 1
       op          = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
     }
     dlq-not-empty = {
@@ -172,12 +168,6 @@ locals {
       namespace   = local.ns, metric = "StaleP1Sources", stat = "Maximum", dims = jsonencode(local.app_dims)
       period      = 3600, evals = 2, datapoints = 2
       op          = "GreaterThanThreshold", threshold = 0, missing = "notBreaching"
-    }
-    rate-limit-headroom = {
-      description = "A provider's free-tier quota is more than 80% used"
-      namespace   = local.ns, metric = "RateLimitHeadroomPct", stat = "Minimum", dims = jsonencode(local.app_dims)
-      period      = 3600, evals = 1, datapoints = 1
-      op          = "LessThanThreshold", threshold = 20, missing = "notBreaching"
     }
     freshness-slo-burn = {
       description = "Freshness SLO (99%) burning 6x too fast over 6 hours"
@@ -476,7 +466,7 @@ locals {
       properties = {
         title       = "Lowest free-tier headroom (%)", region = local.region, stat = "Minimum", period = 3600, view = "timeSeries"
         metrics     = [[local.ns, "RateLimitHeadroomPct", "service", var.name]]
-        annotations = { horizontal = [{ value = 20, label = "alarm" }] }
+        annotations = { horizontal = [{ value = 20, label = "20% headroom" }] }
       }
     },
     {

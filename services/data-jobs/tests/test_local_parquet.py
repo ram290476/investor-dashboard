@@ -29,6 +29,7 @@ import universe
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import local_collect  # noqa: E402
+import local_follow  # noqa: E402
 import sync_parquet_to_lake as sync  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -60,13 +61,19 @@ EXPECTED_PREFIXES = (
     "curated/ingestion_runs",
 )
 
-STAY_ON_AWS = (
+JSON_JOBS = (
     "q2-company-ir-collect",
     "q2-company-ir-serve",
     "deep-dive-collect",
     "fund-profile",
     "dashboard-build",
     "status-feed",
+)
+JSON_JOBS_WITH_SCHEDULES = (
+    "q2-company-ir-collect",
+    "deep-dive-collect",
+    "fund-profile",
+    "dashboard-build",
 )
 
 
@@ -90,24 +97,29 @@ def _prices(ticker: str, close: float) -> pl.DataFrame:
     )
 
 
-def test_catalog_lists_the_sixteen_collectors_and_their_schedules():
+def test_catalog_lists_every_data_job_and_its_schedule():
     assert len(local_collect.COLLECTORS) == 16
+    assert set(local_collect.JSON_JOBS) == set(JSON_JOBS)
+    assert set(local_collect.all_jobs()) == set(local_collect.COLLECTORS) | set(JSON_JOBS)
     variables = (TERRAFORM / "variables.tf").read_text()
-    for spec in local_collect.COLLECTORS.values():
+    for spec in local_collect.all_jobs().values():
         assert spec.schedule in variables if spec.schedule else spec.name in variables
+        for trigger in spec.triggers:
+            assert trigger in variables
         for prefix in spec.parquet_prefixes:
             bare = prefix.strip("/")
             assert any(bare == item or bare.startswith(item + "/") for item in sync.PREFIXES), prefix
-    listed = {row["name"] for row in local_collect.catalog()["collectors"]}
-    assert listed == set(local_collect.COLLECTORS)
-    assert {row["name"] for row in local_collect.AWS_JSON_JOBS} == set(STAY_ON_AWS)
-    for name in STAY_ON_AWS:
+    catalog = local_collect.catalog()
+    assert {row["name"] for row in catalog["collectors"]} == set(local_collect.COLLECTORS)
+    assert {row["name"] for row in catalog["json_jobs"]} == set(JSON_JOBS)
+    assert catalog["aws_json_jobs_stay"] == []
+    for name in JSON_JOBS:
         assert f"{name} = {{" in variables
 
 
 def test_handlers_are_the_lambda_handlers():
     local_collect.install_import_path()
-    for name in local_collect.COLLECTORS:
+    for name in local_collect.all_jobs():
         assert callable(local_collect.load_handler(name))
 
 
@@ -462,7 +474,197 @@ def test_schedule_flag_disables_in_place_and_keeps_json_jobs():
     flag = variables.split('variable "disable_hybrido_collector_schedules"', 1)[1].split("\nvariable ", 1)[0]
     assert "default     = false" in flag
     chosen = variables.split('variable "hybrido_collector_schedules"', 1)[1].split("validation {", 1)[0]
-    for name in STAY_ON_AWS:
+    for name in JSON_JOBS:
         assert f'"{name}"' not in chosen
     for name in local_collect.COLLECTORS:
         assert f'"{name}"' in chosen
+    json_flag = variables.split('variable "disable_hybrido_json_job_schedules"', 1)[1].split("\nvariable ", 1)[0]
+    assert "default     = false" in json_flag
+    json_jobs = variables.split('variable "hybrido_json_job_schedules"', 1)[1].split("validation {", 1)[0]
+    for name in JSON_JOBS_WITH_SCHEDULES:
+        assert f'"{name}"' in json_jobs
+    for name in ("q2-company-ir-serve", "status-feed"):
+        assert f'"{name}"' not in json_jobs
+    for flag in (
+        "disable_hybrido_job_event_rules",
+        "disable_hybrido_release_one_offs",
+        "enable_hybrido_lake_write",
+    ):
+        block = variables.split(f'variable "{flag}"', 1)[1].split("\nvariable ", 1)[0]
+        assert "default     = false" in block
+    rules = (TERRAFORM / "modules" / "jobs" / "main.tf").read_text()
+    assert 'state                        = var.disable_job_event_rules ? "DISABLED" : null' in rules or (
+        'var.disable_job_event_rules ? "DISABLED" : null' in rules
+    )
+    assert "DISABLE_RELEASE_ONE_OFFS" in rules
+    deploy = (ROOT / ".github" / "workflows" / "deploy.yml").read_text()
+    assert "vars.SKIP_HYBRIDO_DEPLOY_JOB_INVOKE != 'true'" in deploy
+    assert 'SKIP_HYBRIDO_DEPLOY_JOB_INVOKE: "true"' not in deploy
+    role = (TERRAFORM / "modules" / "hybrido_lake_write" / "main.tf").read_text()
+    write_policy = role.split('data "aws_iam_policy_document" "write"', 1)[1]
+    assert "events:" not in write_policy
+    assert "s3:DeleteObject" in role
+    assert "DenyDeleteAndRead" in role
+    assert "prevent_destroy = true" in role
+    assert "rolesanywhere.amazonaws.com" in role
+    for prefix in sync.PREFIXES:
+        assert f'"{prefix}"' in role
+    for prefix in (
+        "serving/dashboard.json",
+        "serving/status.json",
+        "raw/company_ir",
+        "curated/deep_dive",
+        "serving/stock",
+        "curated/release_links",
+    ):
+        assert f'"{prefix}"' in role
+    passrole = (TERRAFORM / "modules" / "github_deploy" / "main.tf").read_text()
+    assert "rolesanywhere.amazonaws.com" not in passrole.split("PassProjectRoles", 1)[1].split("}", 1)[0]
+
+
+def test_follow_matches_eventbridge_rules_and_guards_company_metrics():
+    partial, skipped = local_follow.chain_jobs({"job": "Q2C", "outcome": "partial"}, own_events=False)
+    assert "q2-company-ir-extract" in skipped
+    assert "q2-company-ir-extract" not in partial
+    assert "status-feed" in partial
+    owned, none_skipped = local_follow.chain_jobs({"job": "Q2C", "outcome": "partial"}, own_events=True)
+    assert none_skipped == []
+    assert "q2-company-ir-extract" in owned
+
+    idle, _ = local_follow.chain_jobs(
+        {"job": "BACKFILL", "outcome": "success", "batches": 0, "tickers_completed": 0},
+        own_events=True,
+    )
+    assert idle == ["status-feed"]
+    batches, _ = local_follow.chain_jobs(
+        {"job": "BACKFILL", "outcome": "success", "batches": 2, "tickers_completed": 0},
+        own_events=True,
+    )
+    assert set(batches) == {"status-feed", "trend-metrics", "release-day"}
+    finished, _ = local_follow.chain_jobs(
+        {"job": "BACKFILL", "outcome": "success", "batches": 0, "tickers_completed": 1},
+        own_events=True,
+    )
+    assert "dashboard-build" in finished
+    assert "trend-metrics" not in finished
+    daily, _ = local_follow.chain_jobs({"job": "D4", "outcome": "success"}, own_events=True)
+    assert set(daily) == {"status-feed", "trend-metrics", "release-day", "dashboard-build"}
+    failed, _ = local_follow.chain_jobs({"job": "D4", "outcome": "failure"}, own_events=True)
+    assert failed == ["status-feed"]
+    hourly, _ = local_follow.chain_jobs({"job": "H3", "outcome": "success"}, own_events=True)
+    assert set(hourly) == {"status-feed", "dashboard-build", "q2-company-ir-collect"}
+    assert set(local_follow.ticker_added_names()) == {
+        "q1-fundamentals",
+        "short-interest",
+        "backfill",
+        "sec-filings",
+        "fund-filings",
+        "q2-company-ir-collect",
+        "deep-dive-collect",
+    }
+
+
+def test_walk_records_status_once_per_job_and_skips_extract_by_default():
+    calls = []
+
+    def invoke(name, event):
+        calls.append((name, event.get("detail-type"), (event.get("detail") or {}).get("job")))
+        if name == "q2-company-ir-collect":
+            return {"run_status": "partial", "manifests": 1}
+        return {"rows_stored": 1}
+
+    steps = local_follow.walk(
+        "q2-company-ir-collect",
+        {"source": "schedule"},
+        invoke,
+        own_events=False,
+    )
+    assert [name for name, _, _ in calls].count("status-feed") >= 1
+    assert "q2-company-ir-extract" not in [name for name, _, _ in calls]
+    assert any(step.get("skipped") == ["q2-company-ir-extract"] for step in steps)
+    assert len(calls) < 30
+
+
+def test_ticker_diff_initializes_without_a_hard_coded_list():
+    action, added = local_follow.classify_tickers(["AAA", "ZZZ"], None)
+    assert action == "initialize"
+    assert added == []
+    action, added = local_follow.classify_tickers(["AAA", "ZZZ", "QQQ"], ["ZZZ", "AAA"])
+    assert action == "added"
+    assert added == ["QQQ"]
+    assert local_follow.normalize_tickers(" aaa, not a ticker, ZZZ ") == ["AAA", "ZZZ"]
+    assert local_follow.ticker_added_event("msft")["detail"]["ticker"] == "MSFT"
+
+
+def test_release_due_selects_only_the_open_window():
+    from datetime import timedelta
+
+    now = datetime(2026, 12, 14, 15, 10, tzinfo=UTC)
+    planned = [
+        {"Name": "due-now", "ScheduleExpression": "at(2026-12-14T15:00:00)"},
+        {"Name": "too-old", "ScheduleExpression": "at(2026-12-14T12:00:00)"},
+        {"Name": "future", "ScheduleExpression": "at(2026-12-14T16:00:00)"},
+        {"Name": "done", "ScheduleExpression": "at(2026-12-14T15:05:00)"},
+    ]
+    chosen = local_follow.select_due(planned, now, {"done"}, grace=timedelta(minutes=30))
+    assert [item["Name"] for item in chosen] == ["due-now"]
+
+
+def test_release_one_offs_stay_on_unless_the_flag_is_set(monkeypatch):
+    import release_day
+
+    monkeypatch.delenv("SCHEDULER_ROLE_ARN", raising=False)
+    monkeypatch.delenv("DISABLE_RELEASE_ONE_OFFS", raising=False)
+    assert release_day.one_offs_enabled() is False
+    monkeypatch.setenv("SCHEDULER_ROLE_ARN", "arn:aws:iam::123456789012:role/example")
+    assert release_day.one_offs_enabled() is True
+    monkeypatch.setenv("DISABLE_RELEASE_ONE_OFFS", "1")
+    assert release_day.one_offs_enabled() is False
+
+
+def test_json_job_sync_uploads_serving_objects_and_skips_leases(tmp_path, lake_bucket):
+    dashboard = tmp_path / "serving/dashboard.json"
+    dashboard.parent.mkdir(parents=True)
+    dashboard.write_text("{}", encoding="utf-8")
+    gzip_sibling = tmp_path / "serving/dashboard.json.gz"
+    gzip_sibling.write_bytes(b"gz")
+    status = tmp_path / "serving/status.json"
+    status.write_text("{}", encoding="utf-8")
+    lease = tmp_path / "serving/dashboard-build/_lease.json"
+    lease.parent.mkdir(parents=True)
+    lease.write_text("{}", encoding="utf-8")
+    debounce = tmp_path / "serving/dashboard-build/_debounce.json"
+    debounce.write_text("{}", encoding="utf-8")
+    document = tmp_path / "raw/company_ir/AAA/2026Q1/abc.html"
+    document.parent.mkdir(parents=True)
+    document.write_text("<p>note</p>", encoding="utf-8")
+    keys = [key for _, key in sync.local_json_job_files(tmp_path)]
+    assert "serving/dashboard.json" in keys
+    assert "serving/dashboard.json.gz" in keys
+    assert "serving/status.json" in keys
+    assert "serving/dashboard-build/_debounce.json" in keys
+    assert "raw/company_ir/AAA/2026Q1/abc.html" in keys
+    assert "serving/dashboard-build/_lease.json" not in keys
+    assert sync.content_type_for("serving/dashboard.json.gz") == sync.GZIP_CONTENT_TYPE
+    assert sync.content_type_for("raw/company_ir/AAA/2026Q1/abc.html") == "text/html"
+    with pytest.raises(SystemExit):
+        sync.build_object_cp_argv(lease, "serving/dashboard-build/_lease.json")
+    calls = []
+
+    def runner(argv, check, capture_output, text):
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
+
+    assert sync.execute_sync(tmp_path, (), runner, include_json_jobs=False) == 0
+    assert calls == []
+    assert sync.execute_sync(tmp_path, (), runner, include_json_jobs=True) == 0
+    uploaded = {" ".join(argv) for argv in calls}
+    assert any("serving/dashboard.json" in item and "dashboard.json.gz" not in item.split()[-1] for item in uploaded)
+    assert any(item.endswith("serving/dashboard.json.gz") or "serving/dashboard.json.gz" in item for item in uploaded)
+    assert all("--delete" not in argv for argv in calls)
+    assert all(argv[argv.index("--sse") + 1] == "AES256" for argv in calls if "--sse" in argv)
+    assert not any("_lease.json" in " ".join(argv) for argv in calls)
+    types = {argv[argv.index("--content-type") + 1] for argv in calls if "--content-type" in argv}
+    assert sync.JSON_CONTENT_TYPE in types
+    assert sync.GZIP_CONTENT_TYPE in types
+    assert "text/html" in types

@@ -275,3 +275,99 @@ run "hybrido_collector_schedules_disable_in_place" {
     error_message = "daily-prices schedule resource must remain when disabled."
   }
 }
+
+run "hybrido_extra_flags_stay_off_and_do_not_create_the_role" {
+  command = plan
+
+  assert {
+    condition = (
+      var.disable_hybrido_json_job_schedules == false
+      && var.disable_hybrido_job_event_rules == false
+      && var.disable_hybrido_release_one_offs == false
+      && var.enable_hybrido_lake_write == false
+    )
+    error_message = "JSON schedule, event-rule, release one-off, and lake-write flags must default to false."
+  }
+
+  assert {
+    condition     = length(module.hybrido_lake_write) == 0
+    error_message = "The Hybrido upload role must not be planned while enable_hybrido_lake_write is false."
+  }
+
+  assert {
+    condition     = module.jobs.event_rule_states["status-feed--job-any"] == null
+    error_message = "Job Finished rules stay unset (ENABLED) while disable_hybrido_job_event_rules is false."
+  }
+
+  assert {
+    condition     = module.jobs.event_rule_states["backfill--ticker-added"] == null
+    error_message = "TickerAdded rules stay unset while the event-rule flag is false."
+  }
+
+  assert {
+    condition     = module.jobs.release_day_disables_one_offs == false
+    error_message = "release-day must keep creating one-off schedules until its flag is set."
+  }
+}
+
+run "hybrido_json_schedules_disable_without_touching_parquet_jobs" {
+  command = plan
+
+  variables {
+    disable_hybrido_json_job_schedules = true
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["dashboard-build"] == "DISABLED"
+    error_message = "dashboard-build schedule must disable in place."
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["q2-company-ir-collect"] == "DISABLED"
+    error_message = "Q2C schedule must disable in place."
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["daily-prices"] == "ENABLED"
+    error_message = "The JSON flag must not disable Parquet collector schedules."
+  }
+}
+
+run "hybrido_event_rules_disable_in_place" {
+  command = plan
+
+  variables {
+    disable_hybrido_job_event_rules  = true
+    disable_hybrido_release_one_offs = true
+  }
+
+  assert {
+    condition     = module.jobs.event_rule_states["q2-company-ir-extract--job-Q2C-partial"] == "DISABLED"
+    error_message = "The Q2C partial rule must disable in place so extract is not a second writer."
+  }
+
+  assert {
+    condition     = module.jobs.event_rule_states["status-feed--job-any"] == "DISABLED"
+    error_message = "The status-feed rule must disable in place."
+  }
+
+  assert {
+    condition     = module.jobs.event_rule_states["backfill--ticker-added"] == "DISABLED"
+    error_message = "TickerAdded must disable in place."
+  }
+
+  assert {
+    condition     = contains(keys(module.jobs.event_rule_states), "trend-metrics--job-D4")
+    error_message = "Disabling a rule must not remove it."
+  }
+
+  assert {
+    condition     = module.jobs.schedule_states["daily-prices"] == "ENABLED"
+    error_message = "Disabling event rules must not disable schedules."
+  }
+
+  assert {
+    condition     = module.jobs.release_day_disables_one_offs == true
+    error_message = "release-day must set DISABLE_RELEASE_ONE_OFFS when that flag is true."
+  }
+}

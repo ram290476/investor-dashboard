@@ -564,6 +564,18 @@ def _schedule_exists(exc: Exception) -> bool:
     return exc.__class__.__name__ == "ConflictException" or code == "ConflictException"
 
 
+def one_offs_enabled() -> bool:
+    """Arm Scheduler at() rows only when this Lambda has a scheduler role and the cutover flag is off.
+
+    DISABLE_RELEASE_ONE_OFFS=1 stops new one-offs. It does not delete schedules already created.
+    """
+    import os
+
+    if not os.getenv("SCHEDULER_ROLE_ARN"):
+        return False
+    return os.getenv("DISABLE_RELEASE_ONE_OFFS") != "1"
+
+
 def ensure_schedules(client, planned: list[dict], function_arn: str, role_arn: str) -> list[str]:
     """Create invdash-m1-* one-off schedules. An existing name is left in place."""
     names = []
@@ -935,7 +947,7 @@ def handler(event, context):  # pragma: no cover - thin AWS wrapper
             upcoming = stored
         write_json(upcoming, "curated/release_calendar/upcoming.json")
         role = os.getenv("SCHEDULER_ROLE_ARN")
-        if role:
+        if one_offs_enabled():
             import boto3
 
             # Bulkhead: the prints above are already stored, so a scheduler error marks M1 partial.

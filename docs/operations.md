@@ -849,7 +849,7 @@ and [classic customization limitations](https://docs.aws.amazon.com/cognito/late
 | Sign-in `redirect_mismatch` on the custom domain | Cognito must allow `https://investor.vellamsetti.com/auth/callback` and logout `https://investor.vellamsetti.com/`. Re-apply with `site_domain` set. |
 | Browser CORS error on the custom domain | `site_origins` includes `https://investor.vellamsetti.com` only when `site_domain` is set. Re-apply, then confirm the preflight `Access-Control-Allow-Origin`. |
 | Collector fails or goes to DLQ | Inspect structured Lambda logs and `failed_sources`, verify SSM credentials and allowlisted host, fix the root cause, then manually replay an idempotent event. |
-| Database/DynamoDB failure | Check table status, provisioned capacity, KMS key state, API Lambda role assumptions, the API alarm, and `invdash-user-prefs-read-throttle` / `invdash-user-prefs-write-throttle`. Preferences use point-in-time recovery. |
+| Database/DynamoDB failure | Check table status, provisioned capacity, KMS key state, API Lambda role assumptions, and the site API alarm `invdash-site-api-5xx`. Preferences use point-in-time recovery. The read and write throttle alarms were removed (#354). |
 | Infrastructure apply fails | Read the first Terraform error, inspect state lock and AWS service quotas, then rerun `terraform plan`; do not force-unlock unless the lock owner is confirmed stopped. |
 | CI/CD fails | Start with the failed job logs. A failed check never deploys. For an AWS failure verify the production environment approval, OIDC subject trust, role permissions, tfvars/backend config and ECR/site outputs. |
 
@@ -865,9 +865,7 @@ utilization stays above 70%, and it will not go above 25 or below 5. Those maxim
 Regional free-tier ceiling. Another DynamoDB table in this account and Region would have to share
 them. A settings save or a chart watchlist check is one item under 4 KB (1 WCU or 1 RCU).
 
-Alarms `invdash-user-prefs-read-throttle` and `invdash-user-prefs-write-throttle` notify the ops
-topic when `ReadThrottleEvents` or `WriteThrottleEvents` is greater than 0. Billing mode can
-change only once per 24 hours. Apply in a quiet window. The update is in place: same table, no
+Billing mode can change only once per 24 hours. Apply in a quiet window. The update is in place: same table, no
 data copy. If a plan shows capacity moving back to 5 while the table is scaled up, wait until it
 scales in. Terraform sets the 5/5 baseline; auto scaling owns the burst. Terraform does not ignore
 later capacity drift, because ignoring it on this switch would seed 1 capacity unit instead of 5.
@@ -880,8 +878,10 @@ Charges that are not covered by the capacity free tier:
 * **Customer-managed KMS.** The data key is shared with the data lake. The key itself is about
   $1/month, plus requests above the 20,000 free requests per month. That charge is not specific
   to this table.
-* **Throttle alarms.** Two standard-resolution CloudWatch alarms. The account is already past
-  the 10 free alarms, so these add about $0.10 each per month ($0.20).
+* **Application Auto Scaling alarms.** The read and write target-tracking policies keep their
+  eight CloudWatch alarms. Those alarms are outside Terraform (#354) and remain until the table
+  moves off autoscaling. The separate throttle alarms `invdash-user-prefs-read-throttle` and
+  `invdash-user-prefs-write-throttle` were removed in that issue.
 
 ## Known gaps and assumptions
 
