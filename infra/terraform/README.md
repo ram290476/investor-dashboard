@@ -10,7 +10,7 @@ backfill, scheduled refreshes, CI/CD setup, monitoring and troubleshooting.
 
 Everything deploys to `us-west-1` by default (DR copy in `us-west-2`); the `us_east_1` module adds the few pieces AWS only offers in us-east-1. When `site_domain` is set, the site module also requests the CloudFront ACM certificate in us-east-1. It does not create DNS records.
 
-Expected cost: **about $22-36 a month** in year 1 (see the cost table in the [architecture doc](../../docs/architecture-infrastructure.md#cost-estimate)). Use the
+Expected cost: **about $22-36 a month** in year 1 (see the cost table in the [architecture doc](../../docs/architecture-infrastructure.md#cost-estimate)). The AWS Budgets monthly cap is `monthly_budget_usd` (default **$15**), with email at 80% actual and 100% forecast. That cap is below the year-1 estimate, so a bill in the estimate range crosses it. Deploy production can override the default from the `TERRAFORM_TFVARS` secret; see the [operations guide](../../docs/operations.md). Use the
 30-day GuardDuty and Security Hub trials and the 15-day Inspector trial to see your real numbers.
 
 ## What it deploys

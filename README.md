@@ -142,7 +142,7 @@ The deployment workflow is already defined. It is not live in AWS yet; the AWS s
    - Secret `TF_BACKEND_CONFIG`, containing the complete S3 backend block.
    - Secret `TERRAFORM_TFVARS`, containing the non-secret Terraform settings (for example project, region, alert email and `sec_user_agent`; not `jobs_image_uri`). Do not put provider API credentials in it.
 
-   See `terraform.tfvars.example` for the configuration shape. Provider credentials belong in SSM SecureString using `rotate-key.sh`, not in GitHub runtime config or the static site.
+   See `terraform.tfvars.example` for the configuration shape. That example sets `monthly_budget_usd` to 15. A `monthly_budget_usd` line in the `TERRAFORM_TFVARS` secret overrides the variable default; the workflow removes only `site_domain`. Provider credentials belong in SSM SecureString using `rotate-key.sh`, not in GitHub runtime config or the static site.
 
 4. **Start deployment.** Open **Actions → Deploy production → Run workflow**, select `main`, and run it. Or merge a PR to `main`: `CI` must pass first, then `Deploy production` waits for the production environment approval. On the first run it provisions the base stack if needed, builds/pushes the arm64 job image, applies the job Lambdas, generates the ignored `Web/site/config.json`, publishes the site, invalidates CloudFront, and checks the public site/config URLs.
 

@@ -8,7 +8,7 @@ alert_emails       = ["you@example.com"] # confirm the invdash-ops-alerts topic;
 # alert_sms_e164     = "+14155552671" # optional; confirm the text, then do not subscribe this number to the intake (-alarms) topics
 # sms_window_minutes = 60             # independent of email_window_minutes
 # sms_max_per_window = 1              # texts per issue per SMS window
-monthly_budget_usd = 40
+monthly_budget_usd = 15
 
 # Fill in once the dashboard is deployed behind CloudFront:
 # health_url                 = "https://dXXXXXXXXXXXX.cloudfront.net/health.json"
