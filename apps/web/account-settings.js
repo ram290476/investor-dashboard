@@ -947,18 +947,18 @@ export function createAccountSettings(ctx) {
       addError = "";
       watchSelection = result.ticker;
       commit(addTicker(session.prefs, result.ticker), {
-        message: `${result.ticker} added. Its history will backfill automatically.`,
+        message: `${result.ticker} added. Price history starts on the next backfill, within about 15 minutes.`,
         added: result.ticker,
       });
       byKey(panel, "add-input")?.focus();
     });
     section.append(label, row, help);
-    section.append(el("p", "settings-foot", "Adding a ticker starts its price, news and filings collectors on their next run."));
+    section.append(el("p", "settings-foot", "Adding a ticker does not start a collector immediately. Price history starts within about 15 minutes. News, filings, and the other jobs pick the ticker up on their next scheduled run."));
     return section;
   }
 
   function helpText(full) {
-    return full ? tickerLimitMessage(session.prefs.tickers.length) : "New tickers go to the end of the list, unpinned. History backfills automatically.";
+    return full ? tickerLimitMessage(session.prefs.tickers.length) : "New tickers go to the end of the list, unpinned. Price history starts on the next backfill, within about 15 minutes.";
   }
 
   // ---------------------------------------------------------------- Theme & display

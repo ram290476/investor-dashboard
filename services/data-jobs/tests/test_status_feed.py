@@ -30,7 +30,7 @@ def test_every_job_has_a_cron_or_a_trigger():
     assert by_job["M1"]["next_run"]
     assert by_job["Q1"]["next_run"]
     assert by_job["TREND"]["trigger"] == "After market close and release day"
-    assert by_job["BACKFILL"]["trigger"] == "When a ticker is added"
+    assert by_job["BACKFILL"]["trigger"] == "Every 15 minutes"
     assert by_job["KALSHI"]["trigger"] is None
 
 

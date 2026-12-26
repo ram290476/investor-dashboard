@@ -216,3 +216,76 @@ def test_backfill_stops_the_run_on_a_yahoo_429_without_retrying(monkeypatch):
     assert state["status"] == "rate_limited"
     assert all(not progress["complete"] for progress in state["tickers"].values())
     assert all(not progress.get("invalid") for progress in state["tickers"].values())
+
+
+def test_symbols_absent_from_state_skips_checkpointed_names():
+    state = backfill.new_backfill_state(["TSLA"], date(2026, 10, 4))
+    state["tickers"]["TSLA"]["complete"] = True
+    assert backfill.symbols_absent_from_state(state, ["tsla", "RIVN", "rivn", " "]) == ["RIVN"]
+    assert backfill.symbols_absent_from_state({"tickers": None}, ["META"]) == ["META"]
+
+
+def test_scheduled_run_queues_a_missing_watchlist_ticker_and_leaves_a_completed_one(monkeypatch):
+    import universe
+
+    monkeypatch.setattr(universe, "watchlist_tickers", lambda: ["TSLA", "RIVN"])
+    calls: list[str] = []
+
+    def respond(request):
+        ticker = request.url.path.rstrip("/").split("/")[-1]
+        calls.append(ticker)
+        return httpx.Response(200, json=_chart())
+
+    monkeypatch.setenv("BACKFILL_MAX_BATCHES", "1")
+    real_get_client = http_client.get_client
+    monkeypatch.setattr(
+        http_client,
+        "get_client",
+        lambda **kwargs: real_get_client(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    monkeypatch.setattr(observability, "emit_job_finished", lambda *args, **kwargs: None)
+    with mock_aws():
+        client = boto3.client("s3", region_name="us-east-1")
+        client.create_bucket(Bucket="lake")
+        monkeypatch.setattr(lake, "LAKE_BUCKET", "lake")
+        monkeypatch.setattr(lake, "_s3", client)
+        seeded = backfill.new_backfill_state(["TSLA"], date(2026, 10, 4))
+        seeded["tickers"]["TSLA"]["complete"] = True
+        seeded["tickers"]["TSLA"]["cursor"] = "2021-10-04"
+        lake.write_json(seeded, backfill.STATE_KEY)
+        result = backfill.handler({"source": "schedule"}, _Context())
+        state = lake.read_json(backfill.STATE_KEY)
+    assert calls == ["RIVN"]
+    assert result["batches"] == 1
+    assert "RIVN" in result["pending_tickers"]
+    assert state["tickers"]["TSLA"]["complete"] is True
+    assert state["tickers"]["TSLA"]["cursor"] == "2021-10-04"
+    assert state["tickers"]["RIVN"]["complete"] is False
+
+
+def test_explicit_tickers_do_not_scan_the_watchlist(monkeypatch):
+    import universe
+
+    monkeypatch.setattr(
+        universe, "watchlist_tickers", lambda: pytest.fail("explicit invoke must not scan the watchlist")
+    )
+
+    def respond(_request):
+        return httpx.Response(200, json=_chart())
+
+    monkeypatch.setenv("BACKFILL_MAX_BATCHES", "1")
+    real_get_client = http_client.get_client
+    monkeypatch.setattr(
+        http_client,
+        "get_client",
+        lambda **kwargs: real_get_client(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    monkeypatch.setattr(observability, "emit_job_finished", lambda *args, **kwargs: None)
+    with mock_aws():
+        client = boto3.client("s3", region_name="us-east-1")
+        client.create_bucket(Bucket="lake")
+        monkeypatch.setattr(lake, "LAKE_BUCKET", "lake")
+        monkeypatch.setattr(lake, "_s3", client)
+        result = backfill.handler({"tickers": ["RIVN"]}, _Context())
+    assert result["batches"] == 1
+    assert result["pending_tickers"] == ["RIVN"]

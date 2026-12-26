@@ -1,7 +1,7 @@
 """Yahoo Finance chart API (DS-05), used for history backfill and consolidated volume.
 
-One call per ticker: 5 years of daily bars at setup (job O1) and when a user adds a
-ticker nobody followed before (TickerAdded event -> backfill job). price_reconcile reads
+One call per ticker: 5 years of daily bars at setup (job O1) and when the 15-minute
+backfill finds a watchlist symbol with no checkpoint. price_reconcile reads
 volume from the chart it already requests; it does not add a call. Unofficial endpoint
 with no SLA: Alpaca daily bars are the price fallback when it throttles. Yahoo volume is
 consolidated US volume. Alpaca's free feed is IEX-only and must not be mixed in unlabeled.

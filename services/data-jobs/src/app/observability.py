@@ -122,7 +122,7 @@ def emit_job_finished(job_id: str, run_id: str, outcome: str, detail: dict[str, 
     """Publish a 'Job Finished' event on the default EventBridge bus.
 
     EventBridge rules use it to chain work: trend_metrics after D4 and M1 succeed,
-    the status feed after every job, and ticker backfill after a TickerAdded event.
+    the status feed after every job. Price backfill is the 15-minute schedule, not this event.
     A rejected publish fails the successful job so Lambda can retry its idempotent work.
     Failure reporting must not mask the original collector exception.
     """

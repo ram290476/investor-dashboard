@@ -17,7 +17,9 @@ EXTRACT_JOB = "q2-company-ir-extract"
 STATUS_JOB = "status-feed"
 MAX_DEPTH = 8
 TICKER_RE = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
-# Same seven jobs the TickerAdded rules start. Order is the order ticker-added runs them.
+# Jobs that still have a ticker-added trigger. Order is the order ticker-added runs them.
+# q1-fundamentals, short-interest, backfill, sec-filings, and fund-filings are listed so a
+# later trigger would keep this order. ticker_added_names() drops any name whose trigger is gone.
 TICKER_ADDED_ORDER = (
     "q1-fundamentals",
     "short-interest",
